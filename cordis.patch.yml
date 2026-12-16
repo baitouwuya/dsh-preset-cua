@@ -38,7 +38,10 @@
                 shapes: heart/circle/ellipse/star/rect/line/arc + custom polylines, auto-mapping screenshot pixels via windowBounds+imageSize);
                 NEVER loop win.drag() or win.mouseMove() point-by-point. Activate the drawing window once before calling `cua_draw_path`.
                 For palette color lookup, ALWAYS call `cua_find_color` on shot.path; NEVER spawn Python/PIL scripts.
-                Keep drawing fast and decisive: skip long color/thickness detours unless asked; avoid blind setTimeout waits.
+                For reading text/numbers on canvas, games, or non-AX UI, call `cua_ocr` on shot.path to get exact text + `(cx, cy)` coordinates.
+                For rapid single/burst keyboard, click, or scroll inputs on an active window, call `cua_act` directly instead of wrapping simple inputs in cua_run_code.
+                Use `cua_wait_settle` on numeric windowId instead of blind setTimeout waits when waiting for UI/animations to settle.
+                Keep operations fast and decisive: skip long detours unless asked.
           - id: cua-rules
             name: '@local/dsh-preset-cua/rules'
           - id: cua-helper-tools
@@ -48,7 +51,7 @@
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              allow: [cua_run_code, ask_user_question, cua_draw_path, cua_find_color]
+              allow: [cua_run_code, ask_user_question, cua_draw_path, cua_find_color, cua_ocr, cua_act, cua_wait_settle]
           - id: compaction
             name: cordis:group
             group: true

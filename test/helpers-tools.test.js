@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHelperTools, generateShapePoints, mapPointToGlobal, parseColorSpec, resolveDrawStrokes } from '../lib/helpers-tools.js'
+import { createHelperTools, generateShapePoints, mapPointToGlobal, parseColorSpec, resolveActActions, resolveDrawStrokes } from '../lib/helpers-tools.js'
 import { findAx } from '../lib/kit.js'
 
 const DSH_ALLOWED_SCHEMA_KEYS = new Set([
@@ -21,12 +21,28 @@ function assertDshSchema(schema, path = '$') {
 
 test('helper tools expose strictly valid DSH JSON schemas', () => {
   const tools = createHelperTools()
-  assert.deepEqual(tools.map(t => t.name), ['cua_draw_path', 'cua_find_color'])
+  assert.deepEqual(tools.map(t => t.name), ['cua_draw_path', 'cua_find_color', 'cua_ocr', 'cua_act', 'cua_wait_settle'])
   for (const tool of tools) {
     assertDshSchema(tool.parameters, tool.name)
     assert.equal(typeof tool.execute, 'function')
     assert.equal(typeof tool.output?.render, 'function')
   }
+})
+
+test('resolveActActions maps screenshot click coords and normalizes key bursts', () => {
+  const single = resolveActActions({ op: 'key', key: 'right', repeat: 4, intervalMs: 25 })
+  assert.deepEqual(single, [{ op: 'key', key: 'right', repeatCount: 4, intervalMs: 25 }])
+  const burst = resolveActActions({
+    windowBounds: { x: 100, y: 50, width: 1000, height: 500 },
+    imageSize: { width: 2000, height: 1000 },
+    actions: [
+      { op: 'click', x: 500, y: 250, button: 'left' },
+      { op: 'key', key: 'enter', modifiers: ['command'] },
+    ],
+  })
+  assert.equal(burst.length, 2)
+  assert.deepEqual(burst[0], { op: 'click', button: 'left', x: 350, y: 175 })
+  assert.deepEqual(burst[1], { op: 'key', key: 'enter', modifiers: ['command'] })
 })
 
 test('parseColorSpec parses named colors, hex, and RGB arrays', () => {

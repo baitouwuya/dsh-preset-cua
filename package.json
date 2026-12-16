@@ -17,7 +17,9 @@
     "./kit": "./lib/kit.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
-    "./rules": "./lib/rules.js"
+    "./rules": "./lib/rules.js",
+    "./copilot": "./lib/copilot.js",
+    "./copilot-settings": "./lib/copilot-settings.js"
   },
   "files": [
     "lib",

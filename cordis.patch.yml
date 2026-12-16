@@ -1,18 +1,22 @@
 - insert:
     - id: cua-preset-tools
       name: '@local/dsh-preset-cua'
+    - id: cua-copilot-settings
+      name: '@local/dsh-preset-cua/copilot-settings'
+      config:
+        defaultEffort: low
+        maxRetainedImages: 10
+        keepRecentImages: 2
+    - id: cua-copilot
+      name: '@local/dsh-preset-cua/copilot'
     - id: cua-preset-model
       name: '@local/dsh-preset-cua/model'
       config:
         enabled: true
         provider: deepseek-official
         model: deepseek-flash
-        reasoningEffort: low
     - id: cua-preset-image-offload
       name: '@local/dsh-preset-cua/image-offload'
-      config:
-        maxRetainedImages: 10
-        keepRecentImages: 2
     - id: preset-cua
       name: '@deepseek-ai/dsh-agent-preset'
       config:

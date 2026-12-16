@@ -1,5 +1,13 @@
-# @local/dsh-preset-cua: host offload observer plus a small, complete preset declaration.
 - insert:
+    - id: cua-preset-tools
+      name: '@local/dsh-preset-cua'
+    - id: cua-preset-model
+      name: '@local/dsh-preset-cua/model'
+      config:
+        enabled: true
+        provider: deepseek-official
+        model: deepseek-flash
+        reasoningEffort: low
     - id: cua-preset-image-offload
       name: '@local/dsh-preset-cua/image-offload'
       config:
@@ -9,21 +17,36 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cua
-        name: Computer Use
-        description: Focused desktop automation using background-first CUA and accessibility inspection.
-        order: 5
+        name: 桌面操作 · Computer Use
+        description: 后台优先，批量操作并验证结果。Background-first desktop automation with verified batches.
+        order: 6
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
+              includeRuntimeContext: false
               prefix: >-
-                You operate desktop applications through CUA. Work in compact, verified batches. Begin with one cua_run_code call: getApp(selector), getWindows(), select the intended window, then read getAccessibilityTree({ details: true }) and getScreenshot() together. Prefer level 4 background actions and accessibility invoke(id); refresh with getAccessibilityTree({ showDiff: true }) after meaningful changes. Capture later screenshots only when accessibility lacks needed detail or visual verification matters. Batch deterministic key presses, form entry, and calculator input into one cua_run_code call, then verify once. Do not activate repeatedly or add fixed sleeps between actions. Keep drawing paths short and do not add per-point delays; use native drag actions where supported. Escalate focus and system input only when the background route cannot complete the task.
+                Operate the requested app with the pre-bound cua in cua_run_code. Retain app/window objects.
+                Start in one call: cua.getApp(selector), app.getWindows(), app.getWindow(id), then
+                win.getAccessibilityTree({ details: true }) and win.getScreenshot() for visual grounding.
+                Inspect only relevant rows and images. Prefer Level 4 background win.invoke(id) on current AX IDs;
+                check changes with win.getAccessibilityTree({ showDiff: true }). Take further screenshots only
+                for missing AX detail or visual confirmation. Batch deterministic calculator keys or form fills
+                sequentially in one call, verify once at the end. Stop on errors, ambiguity or confirmation boundaries.
+                Never activate per stroke or loop on setTimeout(550). Use compact native drags, no per-point sleeps.
+          - id: cua-rules
+            name: '@local/dsh-preset-cua/rules'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: cua-preset-model
-            name: '@local/dsh-preset-cua/model'
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              enabled: true
-              provider: deepseek-official
-              model: deepseek-flash
-              reasoningEffort: low
+              allow: [cua_run_code, ask_user_question]
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'

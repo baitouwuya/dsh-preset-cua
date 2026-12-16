@@ -1,50 +1,66 @@
 # `@local/dsh-preset-cua`
 
-A zero-runtime-dependency DSH bundle that adds a compact **Computer Use** Agent Preset, applies a default model route only to new CUA sessions with no explicit model choice, and durably offloads older screenshots in one batch when a CUA Session reaches its image threshold.
+A zero-dependency DSH bundle that adds a focused Computer Use preset, selects a low-latency default route for eligible new CUA sessions, and appends batched image offload events when retained CUA screenshots reach a threshold.
 
-## Architecture and verified contracts
+## What it installs
 
-- A preset is a root `@deepseek-ai/dsh-agent-preset` declaration with `id`, `name`, `description`, `order`, and a plugin list. Custom preset names and descriptions render directly in the Web preset roster; the built-in locale keys exist only for the shipped IDs.
-- The shipped CUA provider defaults to `agentPreset: ptc`: that preset receives native `cua`; other presets receive the provider's persistent `cua_run_code` program entry with `globalThis.cua` initialized by DSH. The new `cua` preset therefore gets the pre-bound program tool without changing the desktop profile's CUA provider row.
-- The preset uses positive composition: a short persona, `tool-ask-user`, and this bundle's model hook. It intentionally does not call `tools.restrict({ allow })`. DSH restrictions filter inherited tools and validate allow names at installation; the CUA program is contributed in an Agent-local scope, so it is not an inherited allowlist entry. The minimal preset composition omits coding tools directly and the CUA program remains a local contribution.
-- The model hook runs for `agent/created` with `source: startup` inside this preset. It checks the public `modelSelection` projection and request header, resolves model availability through `llm.resolveModelInfo`, rechecks explicit selection after the await, and then uses the public `agent.model.select()` API. Resume, clear, and compaction events do not reapply the default. An unavailable route logs a warning and leaves the current route unchanged.
-- Image counting uses `session.surface.nodes`, `sessionQuery.observeSession()` for the event cut, and `session.deriveEventMessage()` for projected message contents. It appends the official `image/offload` payload `{ targets: [{ seq, imageIndexes }] }` after the `session/event` append boundary using a microtask. DSH's existing `dsh-compaction-image-offload` package must be mounted because it registers the `image/offload` message projection; this bundle imports no DSH package.
+- **`cua` Agent Preset.** Its custom Chinese and English `name` and `description` are literal roster copy. DSH's localized name keys cover only the shipped preset IDs. The persona encourages one-call discovery, Level 4 background interaction through accessibility IDs, deterministic action batching, and a single end-of-batch verification. The complete native `computer-use` skill is added during system-prompt assembly, so the model gets required safety rules without a separate skill-reading tool turn.
+- **Minimal tools.** The preset composes `ask_user_question`, the native tool registry, and CUA program support. On rc.3 the native root's `allow` filter admits `cua_run_code` and `ask_user_question`. A scoped inherited-tool restriction also hides inherited tools and supports rc.2, where the native root does not filter Agent-local registrations. DSH contributes `cua_run_code` in an Agent-local scope because the provider's `agentPreset` remains `ptc`; do not change that provider setting to `cua`.
+- **Preset-specific model default.** New, unseeded, non-child CUA sessions with no recorded/requested selection and no concrete model fields in `agent.options` get `deepseek-official/deepseek-flash`, effort `low`. The plugin checks catalog membership and validates the route/effort with the public `llm` service before appending the public `model/selection` event. It preserves concrete caller options, recorded choices (including one equal to today's host default), and any selection recorded during its asynchronous validation. An unavailable route logs a warning and leaves the host route intact.
+- **Batched image offload.** When the current CUA session has at least 10 retained top-level image blocks across visible user/tool-result messages, one `image/offload` event removes the oldest images while keeping the newest 2. Existing projected-off images are excluded from the count and selection. The append runs after publication yields beyond the `session/event` callback. DSH's existing `@deepseek-ai/dsh-compaction-image-offload` projection must be active.
 
-### Contract limits
+The bundle uses only DSH's public Cordis services and does not import DSH packages. It does not add retries or a fallback for missing skill, projection, provider, or model support.
 
-- `tools.restrict()` cannot establish an allowlist that names `cua_run_code` as an inherited tool, and it can reject a local tool name as unknown. The preset's minimal positive plugin list is the supported way to keep its visible surface small.
-- DSH does not expose a per-preset model-default field. This bundle implements one with a preset-scoped `agent/created` hook and the public model-selection API. A model selection made while the asynchronous availability check is running is rechecked and preserved. A later caller selection is a normal subsequent Session selection and takes precedence.
-- `dsh-compaction-image-offload` must already be installed and active. Without its projection provider, the host cannot safely append `image/offload`; this bundle does not duplicate that DSH projection implementation.
+## Verified contract limits
+
+- DSH has no preset config field for a default model, so a preset-scoped `agent/created` listener is needed. The hook does not infer whether an explicit choice was made if an external caller wraps its options in getters that hide whether they were provided; the public AgentOptions contract carries values, not their provenance. The shipped Desktop controller uses live getters for global defaults, while ordinary fixed `agentOptions` fields remain detectable. A later UI/MCP `selectModel` operation appends its own selection and takes precedence.
+- `tools.restrict({ allow })` applies to inherited registrations; it cannot name the reserved `cua_run_code` program entry. On rc.3, the native root additionally filters Agent-local tools. On rc.2, native root config does not provide that filter, so unrelated tools contributed locally by another plugin could remain visible even though inherited tools are masked. The preset itself does not compose coding, shell, web, git, worktree, or subagent plugins.
+- The CUA provider's default `agentPreset: ptc` controls whether it supplies raw `cua` or the persistent `cua_run_code` program entry. Keeping `ptc` is what gives this preset the bound program global. The packaged `computer-use` skill is offered by default in rc.3; set `offerSkill: true` explicitly for rc.2 as well.
+- `dsh-compaction-image-offload` supplies the official projection for the `image/offload` event. If that projection is missing, this plugin throws rather than append an event that cannot be projected.
 
 ## Configuration
 
-The preset model row accepts:
+The `cua-preset-model` row accepts `enabled` (default `true`), `provider`, `model`, and `reasoningEffort` (`off`, `low`, or `medium`). `off` is passed as an explicit effort and validated against the selected adapter; it is not treated as omission.
 
-- `enabled` (default `true`)
-- `provider` (default `deepseek-official`)
-- `model` (default `deepseek-flash`)
-- `reasoningEffort`: `off`, `low` (default), or `medium`; `off` omits the field so the adapter default applies.
-
-The host image observer accepts:
-
-- `maxRetainedImages` (default `10`): count at which a batch is offloaded.
-- `keepRecentImages` (default `2`): newest occurrences retained after the batch.
-
-A reached threshold emits one append containing all oldest targets except the configured recent images. No event is written below threshold.
+The `cua-preset-image-offload` row accepts `maxRetainedImages` (default `10`) and `keepRecentImages` (default `2`). It counts image blocks, not messages. Only user messages and tool results are considered; assistant output images do not trigger this observer.
 
 ## Install
 
-Link the directory as a local DSH package (or use Plugin Manager's local bundle install with this path):
+From the desktop profile, link the local package:
 
 ```sh
 cd ~/.dsh/profiles/desktop
 npm link /Users/baitouwuya/dsh-preset-cua
 ```
 
-Add `@local/dsh-preset-cua` to `profiles/desktop/package.json` `dsh.profile.bundles`, then add this row to `profiles/desktop/cordis.patch.yml`:
+Merge this dependency into `package.json` and append the bundle name once to `dsh.profile.bundles`:
+
+```json
+{
+  "dependencies": {
+    "@local/dsh-preset-cua": "link:/Users/baitouwuya/dsh-preset-cua"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@local/dsh-preset-cua"]
+    }
+  }
+}
+```
+
+Add this to the profile's `cordis.patch.yml`. Preserve any existing entries with these IDs; Cordis patch entries replace their config rather than deep-merge it.
 
 ```yaml
 - insert:
+    - id: cua-preset-tools
+      name: '@local/dsh-preset-cua'
+    - id: cua-preset-model
+      name: '@local/dsh-preset-cua/model'
+      config:
+        enabled: true
+        provider: deepseek-official
+        model: deepseek-flash
+        reasoningEffort: low
     - id: cua-preset-image-offload
       name: '@local/dsh-preset-cua/image-offload'
       config:
@@ -54,29 +70,42 @@ Add `@local/dsh-preset-cua` to `profiles/desktop/package.json` `dsh.profile.bund
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cua
-        name: Computer Use
-        description: Focused desktop automation using background-first CUA and accessibility inspection.
-        order: 5
+        name: 桌面操作 · Computer Use
+        description: 后台优先，批量操作并验证结果。Background-first desktop automation with verified batches.
+        order: 6
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: Use compact background-first CUA batches and verify once after deterministic actions.
+              includeRuntimeContext: false
+              prefix: >-
+                Use pre-bound cua_run_code for Computer Use. Discover the target app, windows, detailed
+                accessibility tree and screenshot in one call. Prefer Level 4 accessibility actions and
+                diff verification. Batch deterministic inputs in one call, then verify once. Take screenshots
+                only when accessibility is insufficient or visual verification is needed. Avoid repeated
+                activation, artificial waits, and per-point sleeps in compact drawing paths.
+          - id: cua-rules
+            name: '@local/dsh-preset-cua/rules'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: cua-preset-model
-            name: '@local/dsh-preset-cua/model'
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              enabled: true
-              provider: deepseek-official
-              model: deepseek-flash
-              reasoningEffort: low
+              allow: [cua_run_code, ask_user_question]
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
 ```
 
-The shipped `ui-cua` config can be tuned in the existing profile row. Useful starting values are `dragDurationMs: 160` and `dragSteps: 16`; use `screenshotTarget` to cap screenshot transfer size and `allowedApps` to pre-authorize the exact app identities required by your workflow. These are host-level CUA settings and are intentionally not duplicated in this bundle.
+The bundle itself defines the three host rows for its inherited-tool mask, model selector, and image observer; the patch above registers these rows along with the preset.
+
+Keep the CUA provider configured with `agentPreset: ptc`. Recommended starting point for the **existing** `cua-macos` provider config is `offerSkill: true`, `dragDurationMs: 160`, and `dragSteps: 16`; add a `screenshotTarget` such as `{ longEdge: 1600, maxBytes: 2097152 }` only when those limits fit your model route. Keep existing provider settings when adding these fields because a Cordis config replacement may otherwise reset them. `allowedApps` is an app-identity grant, not a bundle-ID list; authorize apps through the normal CUA permission flow. `ui-cua` is a separate UI preference row and does not own these provider options.
 
 ## Tests
 
-```sh
-npm test
-```
+Run `npm test` with Node 24 or later. Tests use Node's built-in test runner and no external runtime or development dependencies.

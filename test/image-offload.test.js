@@ -1,82 +1,107 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  apply, buildOffloadTargets, resolveImageOffloadConfig, retainedImageOccurrences,
-} from '../lib/image-offload.js'
+import { apply } from '../lib/image-offload.js'
 
-function messageEvent(seq, count, offloaded = new Set()) {
-  return {
-    seq,
-    type: 'user/message',
-    data: { content: Array.from({ length: count }, (_, i) => ({
-      type: 'image', attachmentId: `${seq}-${i}`, ...(offloaded.has(i) ? { offloaded: true } : {}),
-    })) },
-  }
-}
-
-test('does not offload below threshold and atomically selects oldest images at threshold', () => {
-  const events = [messageEvent(1, 5), messageEvent(2, 4)]
-  const occurrences = retainedImageOccurrences([1, 2], events)
-  assert.equal(occurrences.length, 9)
-  assert.deepEqual(buildOffloadTargets(occurrences, 2), [
-    { seq: 1, imageIndexes: [0, 1, 2, 3, 4] },
-    { seq: 2, imageIndexes: [0, 1] },
-  ])
-  const atThreshold = retainedImageOccurrences([1, 2, 3], [...events, messageEvent(3, 1)])
-  assert.equal(atThreshold.length, 10)
-  assert.deepEqual(buildOffloadTargets(atThreshold, 2), [
-    { seq: 1, imageIndexes: [0, 1, 2, 3, 4] },
-    { seq: 2, imageIndexes: [0, 1, 2] },
-  ])
-})
-
-test('skips already-offloaded occurrences while retaining absolute image indexes', () => {
-  const event = messageEvent(8, 5, new Set([0, 2]))
-  assert.deepEqual(retainedImageOccurrences([8], [event]), [
-    { seq: 8, imageIndex: 1 }, { seq: 8, imageIndex: 3 }, { seq: 8, imageIndex: 4 },
-  ])
-  assert.deepEqual(buildOffloadTargets(retainedImageOccurrences([8], [event]), 1), [
-    { seq: 8, imageIndexes: [1, 3] },
-  ])
-})
-
-test('keeps recent image count and rejects invalid threshold configuration', () => {
-  assert.deepEqual(resolveImageOffloadConfig(), { maxRetainedImages: 10, keepRecentImages: 2 })
-  assert.deepEqual(buildOffloadTargets(Array.from({ length: 12 }, (_, imageIndex) => ({ seq: 1, imageIndex })), 2), [
-    { seq: 1, imageIndexes: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] },
-  ])
-  assert.throws(() => resolveImageOffloadConfig({ keepRecentImages: 10 }), /smaller than/)
-})
-
-test('schedules append after the session/event callback returns', async () => {
-  const handlers = []
-  const events = [messageEvent(1, 10)]
-  let appending = false
-  let appendCount = 0
+function fixture(config, preset = 'cua') {
+  const events = [], writes = [], projected = new Map()
+  let observer, publishing = false, reads = 0
   const session = {
-    id: 's1',
-    surface: { nodes: [1] },
-    deriveEventMessage: event => event.data,
+    id: 'test', surface: { nodes: [] },
+    readEvents: async () => { reads++; return events.slice() },
+    deriveEventMessage: e => projected.get(e.seq),
     append(type, data) {
-      assert.equal(appending, false, 'append must be outside session publication')
+      assert.equal(publishing, false)
       assert.equal(type, 'image/offload')
-      assert.equal(data.targets.length, 1)
-      appendCount++
+      writes.push(data.targets)
+      events.push({ type, data, seq: events.length })
+      for (const { seq, imageIndexes } of data.targets) {
+        const images = projected.get(seq).content.filter(b => b.type === 'image')
+        for (const i of imageIndexes) {
+          assert.ok(!images[i].offloaded)
+          images[i].offloaded = true
+        }
+      }
     },
   }
-  const agent = { ctx: {} }
-  const ctx = {
-    agents: { get: () => agent },
-    agentPresets: { composedPreset: () => 'cua' },
-    sessionQuery: { observeSession: async () => ({ events, cursor: 1, [Symbol.dispose]() {} }) },
-    logger: { warn: error => { throw new Error(String(error)) } },
-    on: (_name, handler) => handlers.push(handler),
+  const sessions = { get: () => session, messageProjections: [{ type: 'image/offload' }] }
+  apply({ sessions, agentPresets: { presetForSession: () => preset },
+    on(name, handler) { assert.equal(name, 'session/event'); observer = handler },
+  }, config)
+  function emit(count, type = 'tool/result') {
+    const seq = events.length
+    const message = { content: [{ type: 'text', text: 'AX' }, ...Array.from({ length: count }, () => ({ type: 'image' }))] }
+    const event = { type, seq, data: type === 'user/message' ? message : { message } }
+    projected.set(seq, structuredClone(message))
+    events.push(event)
+    session.surface.nodes.push(seq)
+    publishing = true
+    const done = observer(session, event)
+    publishing = false
+    return done
   }
-  apply(ctx)
-  appending = true
-  handlers[0](session, { type: 'user/message', seq: 1 })
-  assert.equal(appendCount, 0)
-  appending = false
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(appendCount, 1)
+  return { session, sessions, emit, projected, writes, reads: () => reads }
+}
+
+test('nine images preserve prefix; tenth schedules one non-reentrant append, then waits for eight more', async () => {
+  const f = fixture()
+  await f.emit(5, 'user/message')
+  await f.emit(4)
+  assert.deepEqual(f.writes, [])
+  const done = f.emit(1)
+  assert.deepEqual(f.writes, [])
+  await done
+  assert.deepEqual(f.writes, [[{ seq: 0, imageIndexes: [0, 1, 2, 3, 4] }, { seq: 1, imageIndexes: [0, 1, 2] }]])
+  await f.emit(7)
+  assert.equal(f.writes.length, 1)
+  await f.emit(1)
+  assert.deepEqual(f.writes[1], [{ seq: 1, imageIndexes: [3] }, { seq: 2, imageIndexes: [0] },
+    { seq: 4, imageIndexes: [0, 1, 2, 3, 4, 5] }])
+})
+
+test('uses projected indexes and surface order, not raw event order or shadowed nodes', async () => {
+  const f = fixture({ maxRetainedImages: 4, keepRecentImages: 1 })
+  const calls = [f.emit(10), f.emit(3), f.emit(2)]
+  f.session.surface.nodes = [2, 1]
+  f.projected.get(1).content[1].offloaded = true
+  await Promise.all(calls)
+  assert.equal(f.reads(), 1)
+  assert.deepEqual(f.writes, [[{ seq: 2, imageIndexes: [0, 1] }, { seq: 1, imageIndexes: [1] }]])
+})
+
+test('ignores text, assistant images and non-CUA sessions; supports keep zero and threshold overshoot', async () => {
+  const other = fixture({}, 'ptc')
+  await other.emit(12)
+  assert.equal(other.reads(), 0)
+  const f = fixture({ maxRetainedImages: 2, keepRecentImages: 0 })
+  await f.emit(0)
+  await f.emit(3, 'assistant/message')
+  assert.equal(f.reads(), 0)
+  await f.emit(3)
+  assert.deepEqual(f.writes, [[{ seq: 2, imageIndexes: [0, 1, 2] }]])
+})
+
+test('no stale append after detach; missing projection surfaces an error without retrying', async () => {
+  const f = fixture()
+  f.sessions.get = () => undefined
+  await f.emit(10)
+  assert.deepEqual(f.writes, [])
+  const missing = fixture()
+  missing.sessions.messageProjections = []
+  await assert.rejects(missing.emit(10), /projection/)
+  assert.equal(missing.reads(), 1)
+  assert.deepEqual(missing.writes, [])
+})
+
+test('skips projected message nodes whose public derivation is null', async () => {
+  const f = fixture({ maxRetainedImages: 2, keepRecentImages: 0 })
+  const first = f.emit(2)
+  f.projected.set(0, null)
+  await first
+  assert.deepEqual(f.writes, [])
+  await f.emit(2)
+  assert.deepEqual(f.writes, [[{ seq: 1, imageIndexes: [0, 1] }]])
+})
+
+test('rejects invalid image thresholds', () => {
+  for (const keepRecentImages of [-1, 10, 2.5]) assert.throws(() => fixture({ keepRecentImages }), TypeError)
 })

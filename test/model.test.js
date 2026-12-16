@@ -1,89 +1,89 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, hasExplicitModelChoice, modelSelection, resolveModelConfig } from '../lib/model.js'
+import { apply } from '../lib/model.js'
 
-function makeAgent({ pending = null, requestHeader, selected = [], source = 'startup' } = {}) {
-  const session = {
-    requestHeader: () => requestHeader,
-  }
+const host = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' }
+const fast = { ...host, reasoningEffort: 'low' }
+
+function fixture(config, preset = 'cua') {
+  const log = [], warnings = [], validations = []
   const agent = {
-    session,
-    ctx: {},
-    model: { select: value => selected.push(value) },
+    ctx: { preset },
+    options: {
+      get provider() { return host.provider }, get model() { return host.model },
+      get reasoningEffort() { return host.reasoningEffort },
+    },
+    session: { header: {}, get seq() { return log.length }, readEvents: async () => log.slice(), requestHeader() {} },
+    model: {
+      current: () => log.at(-1)?.data ?? host,
+      select: data => { log.push({ type: 'model/selection', data }) },
+    },
   }
-  const projections = { stateOf: () => ({ pending }) }
-  return { agent, projections, selected, source }
+  const llm = {
+    isModelInCatalog: async () => true,
+    resolveCallConfig: async choice => { validations.push(choice) },
+  }
+  let create
+  apply({
+    llm, agentPresets: { composedPreset: ctx => ctx.preset },
+    agentDefaultModel: { currentSelection: () => host }, logger: { warn: s => warnings.push(s) },
+    on(event, listener) { assert.equal(event, 'agent/created'); create = listener },
+  }, config)
+  return { agent, llm, log, warnings, validations, create,
+    start: (source = 'startup') => create({ agent, source }) }
 }
 
-test('defaults to the configured fast low-reasoning model', () => {
-  assert.deepEqual(resolveModelConfig(), {
-    enabled: true, provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low',
-  })
-  assert.deepEqual(modelSelection(resolveModelConfig()), {
-    provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low',
-  })
-  assert.deepEqual(modelSelection(resolveModelConfig({ reasoningEffort: 'off' })), {
-    provider: 'deepseek-official', model: 'deepseek-flash',
-  })
-})
-
-test('respects pending and already-started explicit session routes', () => {
-  const explicit = { provider: 'other', model: 'chosen' }
-  const pending = makeAgent({ pending: explicit })
-  assert.equal(hasExplicitModelChoice(pending.agent, { stateOf: () => ({ pending: explicit }) }), true)
-  assert.equal(hasExplicitModelChoice(makeAgent({ requestHeader: { config: explicit } }).agent, { stateOf: () => ({ pending: null }) }), true)
-})
-
-test('applies only to fresh CUA preset agents and leaves non-CUA lifecycle events alone', async () => {
-  const handlers = []
-  const ctx = {
-    llm: { resolveModelInfo: async () => ({}) },
-    sessionProjections: { stateOf: () => ({ pending: null }) },
-    on: (_name, handler) => handlers.push(handler),
+test('selects low for a fresh CUA session; validates off and medium as explicit effort IDs', async () => {
+  for (const config of [undefined, { reasoningEffort: 'off' }, { provider: 'other', model: 'vision', reasoningEffort: 'medium' }]) {
+    const f = fixture(config)
+    await f.start()
+    assert.deepEqual(f.validations, [{ ...fast, ...config }])
+    assert.deepEqual(f.log, [{ type: 'model/selection', data: { ...fast, ...config } }])
   }
-  apply(ctx)
-  const fresh = makeAgent()
-  await handlers[0]({ agent: fresh.agent, source: 'startup' })
-  assert.deepEqual(fresh.selected, [{ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'low' }])
-  const resumed = makeAgent()
-  await handlers[0]({ agent: resumed.agent, source: 'resume' })
-  assert.deepEqual(resumed.selected, [])
 })
 
-test('rechecks user selection after asynchronous model availability check', async () => {
-  const handlers = []
-  let pending = null
-  let release
-  const ctx = {
-    llm: { resolveModelInfo: () => new Promise(resolve => { release = resolve }) },
-    sessionProjections: { stateOf: () => ({ pending }) },
-    on: (_name, handler) => handlers.push(handler),
+test('does not install when disabled or select for other presets or lifecycle sources', async () => {
+  assert.equal(fixture({ enabled: false }).create, undefined)
+  for (const [preset, source] of [['standard', 'startup'], ['ptc', 'startup'], ['cua', 'resume'], ['cua', 'compact'], ['cua', 'clear']]) {
+    const f = fixture({}, preset)
+    await f.start(source)
+    assert.deepEqual(f.log, [])
+    assert.deepEqual(f.validations, [])
   }
-  apply(ctx)
-  const current = makeAgent()
-  const work = handlers[0]({ agent: current.agent, source: 'startup' })
-  await Promise.resolve()
-  pending = { provider: 'caller', model: 'selected' }
-  release({})
-  await work
-  assert.deepEqual(current.selected, [])
 })
 
-test('unavailable routes no-op and disabled configuration does not register a listener', async () => {
-  const handlers = []
-  const warnings = []
-  const ctx = {
-    llm: { resolveModelInfo: async () => { throw new Error('not available') } },
-    sessionProjections: { stateOf: () => ({ pending: null }) },
-    logger: { warn: message => warnings.push(message) },
-    on: (_name, handler) => handlers.push(handler),
+test('preserves fixed options, recorded choices equal to defaults, past requests, and child routes', async () => {
+  for (const setup of [
+    a => { a.options = { ...host } }, a => { a.options = { reasoningEffort: 'off' } },
+    a => a.model.select(host), a => a.model.select({ ...host, model: 'chosen' }),
+    a => { a.session.requestHeader = () => ({ config: host }) },
+    a => { a.session.header.isSeeded = true }, a => { a.session.header.origin = 'subagent' },
+  ]) {
+    const f = fixture()
+    setup(f.agent)
+    const before = f.log.slice()
+    await f.start()
+    assert.deepEqual(f.log, before)
+    assert.deepEqual(f.validations, [])
   }
-  apply(ctx)
-  const candidate = makeAgent()
-  await handlers[0]({ agent: candidate.agent, source: 'startup' })
-  assert.deepEqual(candidate.selected, [])
-  assert.match(warnings[0], /unavailable/)
-  const disabled = []
-  apply({ ...ctx, on: (_name, handler) => disabled.push(handler) }, { enabled: false })
-  assert.deepEqual(disabled, [])
+})
+
+test('selection during validation wins even when identical to global default', async () => {
+  const f = fixture()
+  f.llm.resolveCallConfig = async () => f.agent.model.select(host)
+  await f.start()
+  assert.deepEqual(f.log.map(x => x.data), [host])
+})
+
+test('unlisted model, catalog outage or unsupported effort leaves host route intact', async () => {
+  for (const override of [
+    { isModelInCatalog: async () => false }, { isModelInCatalog: async () => { throw Error('offline') } },
+    { resolveCallConfig: async () => { throw Error('UNSUPPORTED_REASONING_EFFORT') } },
+  ]) {
+    const f = fixture({ reasoningEffort: 'medium' })
+    Object.assign(f.llm, override)
+    await f.start()
+    assert.deepEqual(f.log, [])
+    assert.equal(f.warnings.length, 1)
+  }
 })

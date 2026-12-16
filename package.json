@@ -1,0 +1,31 @@
+{
+  "name": "@local/dsh-preset-cua",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A minimal DSH Agent Preset for focused desktop automation, with batched screenshot offload.",
+  "license": "MIT",
+  "meta": {
+    "title": "Computer Use Preset",
+    "description": "A focused desktop automation mode with background first interaction, accessibility inspection, and batched input."
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./model": "./lib/model.js",
+    "./image-offload": "./lib/image-offload.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["lib", "cordis.patch.yml", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

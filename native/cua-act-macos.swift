@@ -56,7 +56,10 @@ let keyMap: [String: CGKeyCode] = [
     "left": 123, "arrowleft": 123,
     "right": 124, "arrowright": 124,
     "down": 125, "arrowdown": 125,
-    "up": 126, "arrowup": 126
+    "up": 126, "arrowup": 126,
+    "+": 69, "plus": 69, "add": 69,
+    "*": 67, "multiply": 67,
+    "divide": 75
 ]
 
 func modifierFlags(_ mods: [String]?) -> CGEventFlags {
@@ -113,12 +116,12 @@ for act in input.actions {
                 break
             }
             if let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
-                if !flags.isEmpty { down.flags = flags }
+                down.flags = flags
                 down.post(tap: .cghidEventTap)
             }
             usleep(12000)
             if let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
-                if !flags.isEmpty { up.flags = flags }
+                up.flags = flags
                 up.post(tap: .cghidEventTap)
             }
             executed += 1

@@ -27,7 +27,7 @@
     "README.md"
   ],
   "scripts": {
-    "build:native": "mkdir -p bin && swiftc -O native/cua-stroke-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-stroke-macos && swiftc -O native/cua-color-macos.swift -framework CoreGraphics -framework ImageIO -framework Foundation -o bin/cua-color-macos && swiftc -O native/cua-ocr-macos.swift -framework CoreGraphics -framework ImageIO -framework Vision -framework Foundation -o bin/cua-ocr-macos && swiftc -O native/cua-act-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-act-macos && swiftc -O native/cua-settle-macos.swift -framework CoreGraphics -framework ScreenCaptureKit -framework Foundation -o bin/cua-settle-macos",
+    "build:native": "mkdir -p bin && swiftc -O native/cua-stroke-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-stroke-macos && swiftc -O native/cua-color-macos.swift -framework CoreGraphics -framework ImageIO -framework Foundation -o bin/cua-color-macos && swiftc -O native/cua-ocr-macos.swift -framework CoreGraphics -framework ImageIO -framework Vision -framework Foundation -o bin/cua-ocr-macos && swiftc -O native/cua-act-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-act-macos && swiftc -O native/cua-settle-macos.swift -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework Foundation -o bin/cua-settle-macos",
     "test": "node --test test/*.test.js"
   },
   "dsh": {

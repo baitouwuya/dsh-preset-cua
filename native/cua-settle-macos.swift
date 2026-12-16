@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CoreGraphics
 import ScreenCaptureKit
 
@@ -194,6 +195,9 @@ guard let input = try? JSONDecoder().decode(SettleInput.self, from: stdinData) e
 }
 
 if #available(macOS 14.0, *) {
+    // Initialize CoreGraphics WindowServer connection required by ScreenCaptureKit in CLI processes
+    _ = CGMainDisplayID()
+    _ = NSApplication.shared
     let sem = DispatchSemaphore(value: 0)
     Task {
         await runSettle(input)

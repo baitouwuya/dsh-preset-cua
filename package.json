@@ -19,7 +19,8 @@
     "./package.json": "./package.json",
     "./rules": "./lib/rules.js",
     "./copilot": "./lib/copilot.js",
-    "./copilot-settings": "./lib/copilot-settings.js"
+    "./copilot-settings": "./lib/copilot-settings.js",
+    "./client": "./lib/client.js"
   },
   "files": [
     "lib",
@@ -35,6 +36,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
     }
   },
   "engines": {

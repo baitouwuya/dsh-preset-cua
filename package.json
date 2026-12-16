@@ -13,16 +13,21 @@
     ".": "./lib/index.js",
     "./model": "./lib/model.js",
     "./image-offload": "./lib/image-offload.js",
+    "./tools": "./lib/helpers-tools.js",
+    "./kit": "./lib/kit.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./rules": "./lib/rules.js"
   },
   "files": [
     "lib",
+    "bin",
+    "native",
     "cordis.patch.yml",
     "README.md"
   ],
   "scripts": {
+    "build:native": "mkdir -p bin && swiftc -O native/cua-stroke-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-stroke-macos && swiftc -O native/cua-color-macos.swift -framework CoreGraphics -framework ImageIO -framework Foundation -o bin/cua-color-macos",
     "test": "node --test test/*.test.js"
   },
   "dsh": {

@@ -26,8 +26,9 @@ test('patch inserts the custom preset with literal bilingual roster copy and req
   assert.match(patch, /description: 后台优先[^\n]+Background-first/)
   assert.match(patch, /id: cua-preset-model\s+name: '@local\/dsh-preset-cua\/model'/)
   assert.match(patch, /id: cua-preset-image-offload\s+name: '@local\/dsh-preset-cua\/image-offload'/)
+  assert.match(patch, /id: cua-helper-tools\s+name: '@local\/dsh-preset-cua\/tools'/)
   assert.match(patch, /id: tool-ask-user\s+name: '@deepseek-ai\/dsh-tool-ask-user'/)
-  assert.match(patch, /allow: \[cua_run_code, ask_user_question\]/)
+  assert.match(patch, /allow: \[cua_run_code, ask_user_question, cua_draw_path, cua_find_color\]/)
   assert.match(patch, /maxRetainedImages: 10/)
   assert.match(patch, /keepRecentImages: 2/)
 })
@@ -38,10 +39,11 @@ test('preset composes a compact batching persona without inherited coding or web
   assert.match(preset, /cua\.getApp\(selector\)/)
   assert.match(preset, /getAccessibilityTree\(\{ showDiff: true \}\)/)
   assert.match(preset, /one call/)
-  assert.match(preset, /Never activate per stroke/)
+  assert.match(preset, /cua_draw_path/)
+  assert.match(preset, /cua_find_color/)
   assert.doesNotMatch(preset, /tool-(?:bash|fs|git|worktree|subagent|web)/)
   assert.doesNotMatch(preset, /persona[\s\S]*?complete: true/)
-  assert.match(await read('lib/index.js'), /restrict\(\{ allow: \['ask_user_question'\] \}\)/)
+  assert.match(await read('lib/index.js'), /restrict\(\{ allow: \['ask_user_question', 'cua_draw_path', 'cua_find_color'\] \}\)/)
   assert.doesNotMatch(await read('lib/index.js'), /allow: \[[^\]]*cua_run_code/)
 })
 
@@ -61,7 +63,7 @@ test('CUA tool masking tracks created agents, preset switches, disposal, and unl
     agents.get(id).ctx.get = service => {
       assert.equal(service, 'tools')
       return { restrict: options => {
-        assert.deepEqual(options, { allow: ['ask_user_question'] })
+        assert.deepEqual(options, { allow: ['ask_user_question', 'cua_draw_path', 'cua_find_color'] })
         state.active = true
         const record = { id, state, disposed: false }
         restricted.push(record)

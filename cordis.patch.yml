@@ -27,21 +27,28 @@
               includeRuntimeContext: false
               prefix: >-
                 Operate the requested app with the pre-bound cua in cua_run_code. Retain app/window objects.
+                Optional fast helpers (import once in cua_run_code):
+                `const kit = await import('/Users/baitouwuya/dsh-preset-cua/lib/kit.js')`
+                (`kit.open`, `kit.batchInvoke`, `kit.batchClick`, `kit.waitWindow`, `kit.findAx`).
                 Start in one call: cua.getApp(selector), app.getWindows(), app.getWindow(id), then
                 win.getAccessibilityTree({ details: true }) and win.getScreenshot() for visual grounding.
-                Inspect only relevant rows and images. Prefer Level 4 background win.invoke(id) on current AX IDs;
-                check changes with win.getAccessibilityTree({ showDiff: true }). Take further screenshots only
-                for missing AX detail or visual confirmation. Batch deterministic calculator keys or form fills
-                sequentially in one call, verify once at the end. Stop on errors, ambiguity or confirmation boundaries.
-                Never activate per stroke or loop on setTimeout(550). Use compact native drags, no per-point sleeps.
+                Prefer Level 4 background win.invoke(id) on current AX IDs and win.getAccessibilityTree({ showDiff: true }).
+                Batch deterministic clicks/keys in one call, verify once at the end.
+                For freehand drawing, curves, or shapes, ALWAYS call `cua_draw_path` (90Hz native smooth strokes with built-in
+                shapes: heart/circle/ellipse/star/rect/line/arc + custom polylines, auto-mapping screenshot pixels via windowBounds+imageSize);
+                NEVER loop win.drag() or win.mouseMove() point-by-point. Activate the drawing window once before calling `cua_draw_path`.
+                For palette color lookup, ALWAYS call `cua_find_color` on shot.path; NEVER spawn Python/PIL scripts.
+                Keep drawing fast and decisive: skip long color/thickness detours unless asked; avoid blind setTimeout waits.
           - id: cua-rules
             name: '@local/dsh-preset-cua/rules'
+          - id: cua-helper-tools
+            name: '@local/dsh-preset-cua/tools'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              allow: [cua_run_code, ask_user_question]
+              allow: [cua_run_code, ask_user_question, cua_draw_path, cua_find_color]
           - id: compaction
             name: cordis:group
             group: true

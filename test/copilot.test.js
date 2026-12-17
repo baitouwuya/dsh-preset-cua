@@ -7,11 +7,12 @@ import { apply as applyImages } from '../lib/image-offload.js'
 import { apply as applyModel } from '../lib/model.js'
 
 function host() {
-  const services = {}, effects = [], prompts = [], listeners = {}, agents = new Map()
+  const services = {}, effects = [], prompts = [], listeners = {}, agents = new Map(), emitted = []
   const entry = { options: { id: 'cua-copilot-settings', config: {} } }
   const agent = { id: 'A', ctx: {}, status: 'idle', inbox: { nextStep: [], nextTurn: [] },
     session: { seq: 0, readEvents: async () => [] } }
   const ctx = {
+    emit(...args) { emitted.push(args) },
     provide(k, v) { services[k] = v }, get: k => services[k], on(k, fn) { listeners[k] = fn },
     effect(fn) { effects.push(fn()) }, agents,
     configEditor: { entries: () => [entry], async edit(row, change) {
@@ -41,13 +42,13 @@ function host() {
     await services.route.handler(req, res, { principal: { kind: opts.role ?? 'owner' } })
     return res
   }
-  return { request, services, agent, prompts, entry, dispose: () => effects.reverse().forEach(fn => fn()) }
+  return { request, services, agent, prompts, entry, emitted, dispose: () => effects.reverse().forEach(fn => fn()) }
 }
 
 test('settings reject invalid types, ranges, provider changes and unknown fields before persistence', () => {
   assert.deepEqual(validateSettings({}), defaults)
   for (const patch of [{ enabled: 1 }, { defaultEffort: 'medium' }, { sttProvider: 'auto' }, { floatingWidget: 1 },
-    { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 },
+    { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 }, { maxTurnsSinceCompact: 1 },
     { pttHotkey: 'x' }, { other: 1 }]) assert.throws(() => validateSettings(patch), TypeError)
 })
 
@@ -67,7 +68,7 @@ test('exact owner-only poll/control route permits desktop forwarding and same or
 })
 
 test('WAV upload, native PCM and Stop use the same coordinator; disabling invalidates capture', async () => {
-  const { request, services, prompts, dispose } = host()
+  const { request, services, prompts, emitted, dispose } = host()
   const c = services.cuaCopilot
   assert.equal((await request({ action: 'start' })).data.sessionId, 'A')
   const { captureId } = (await request({ action: 'listen' })).data
@@ -85,6 +86,8 @@ test('WAV upload, native PCM and Stop use the same coordinator; disabling invali
   await request({ action: 'settings', settings: { enabled: false } })
   await c.submitAudioBuffer(late, Buffer.alloc(2), 'pcm')
   assert.equal(prompts.length, 2)
+  assert.deepEqual(emitted.map(e => e[0]), ['cua-copilot/stop', 'cua-copilot/settings'])
+  assert.equal(emitted[1][1].enabled, false)
   assert.equal((await request({ action: 'listen' })).code, 409)
   dispose(); assert.equal(services.route, undefined)
 })

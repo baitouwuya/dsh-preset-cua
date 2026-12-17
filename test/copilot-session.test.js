@@ -64,3 +64,19 @@ test('rejects paused, replaced, disposed, switched and cancelled targets without
   assert.equal(s.current(), undefined)
   assert.deepEqual(calls, [])
 })
+
+test('main-view selection can precede activation or preset choice; superseded activations never steal the pin', () => {
+  const { sessions: s, add, listeners } = fixture()
+  s.pin('cold')
+  const a = add('cold')
+  listeners['agent/created']({ agent: a })
+  assert.equal(s.current(), a)
+  s.pin('slow')
+  const b = add('blank', 'default')
+  s.pin(b.id)
+  listeners['agent/created']({ agent: add('slow') })
+  assert.equal(s.current(), a)
+  b.ctx.preset = 'cua'
+  listeners['agent-preset/selected']('blank')
+  assert.equal(s.current(), b)
+})

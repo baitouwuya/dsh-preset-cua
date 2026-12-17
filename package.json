@@ -20,6 +20,7 @@
     "./rules": "./lib/rules.js",
     "./copilot": "./lib/copilot.js",
     "./copilot-settings": "./lib/copilot-settings.js",
+    "./cerebellum": "./lib/cerebellum.js",
     "./voice-helper": "./lib/voice-helper.js",
     "./client": "./lib/client.js"
   },
@@ -31,7 +32,8 @@
     "README.md"
   ],
   "scripts": {
-    "build:native": "mkdir -p bin && swiftc -O native/cua-stroke-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-stroke-macos && swiftc -O native/cua-color-macos.swift -framework CoreGraphics -framework ImageIO -framework Foundation -o bin/cua-color-macos && swiftc -O native/cua-ocr-macos.swift -framework CoreGraphics -framework ImageIO -framework Vision -framework Foundation -o bin/cua-ocr-macos && swiftc -O native/cua-act-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-act-macos && swiftc -O native/cua-settle-macos.swift -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework Foundation -o bin/cua-settle-macos && swiftc -O native/VoiceCapture.swift native/VoicePanel.swift native/VoiceMain.swift -framework AppKit -framework AVFoundation -framework CoreAudio -framework CoreGraphics -framework ApplicationServices -framework Foundation -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/VoiceInfo.plist -o bin/cua-voice-widget-macos",
+    "build:native": "mkdir -p bin && swiftc -O native/cua-stroke-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-stroke-macos && swiftc -O native/cua-color-macos.swift -framework CoreGraphics -framework ImageIO -framework Foundation -o bin/cua-color-macos && swiftc -O native/cua-ocr-macos.swift -framework CoreGraphics -framework ImageIO -framework Vision -framework Foundation -o bin/cua-ocr-macos && swiftc -O native/cua-act-macos.swift -framework CoreGraphics -framework ApplicationServices -framework Foundation -o bin/cua-act-macos && swiftc -O native/cua-settle-macos.swift -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework Foundation -o bin/cua-settle-macos && swiftc -O native/VoiceCapture.swift native/VoicePanel.swift native/VoiceMain.swift -framework AppKit -framework AVFoundation -framework CoreAudio -framework CoreGraphics -framework ApplicationServices -framework Foundation -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/VoiceInfo.plist -o bin/cua-voice-widget-macos && npm run build:cerebellum",
+    "build:cerebellum": "swiftc -O -warnings-as-errors native/CerebellumMain.swift native/ActionRunner.swift native/FrameStore.swift native/FrameDiff.swift native/FrameVision.swift native/TargetGuard.swift native/InputMonitor.swift native/GuardedPlan.swift -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework ScreenCaptureKit -framework CoreImage -framework Vision -framework ImageIO -o bin/cua-cerebellum-macos",
     "test": "node --test test/*.test.js"
   },
   "dsh": {

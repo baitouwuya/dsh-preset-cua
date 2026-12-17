@@ -79,7 +79,7 @@ test('manifest, bilingual main/sidebar pairing, main-view pinning and disposal',
   const f = desktop(), row = f.slots['sidebar.panellist']
   assert.equal(row.options.id, f.slots.main.options.key)
   assert.equal(row.component({ size: 16 }).type, 'svg')
-  assert.equal(row.options.label(), 'CUA 协驾'); f.english(); assert.equal(row.options.label(), 'Skydive CUA')
+  assert.equal(row.options.label(), '操控电脑'); f.english(); assert.equal(row.options.label(), 'Desktop Control')
   f.select('desk'); f.select('next')
   assert.deepEqual(f.calls, [{ action: 'pin', sessionId: 'desk' }, { action: 'pin', sessionId: 'next' }])
   assert.match(f.style().textContent, /--dsw-alias/)
@@ -95,7 +95,7 @@ test('renders telemetry, controls, configuration edits and actual GUI navigation
   controls.find(x => x.props.name === 'compactTokenThreshold').props.onChange({ target: { value: '52000' } })
   f.render().all.find(x => x.type === 'form').props.onSubmit({ preventDefault() {} }); await tick()
   assert.deepEqual(f.calls.at(-1), { action: 'settings', settings: { compactTokenThreshold: 52000 } })
-  await view.button('切到 CUA 会话').onClick(); await view.button('desk').onClick()
+  await view.button('打开操控会话').onClick(); await view.button('desk').onClick()
   assert.deepEqual(f.opened, ['launch', 'desk'])
   await view.button('立即压缩').onClick(); assert.equal(f.calls.at(-1).action, 'compact')
   f.status.state = 'steering'; f.status.awaitingSend = true
@@ -105,7 +105,7 @@ test('renders telemetry, controls, configuration edits and actual GUI navigation
 
 test('Space and pointer holds emit one canonical WAV each; Stop cancels capture and releases mic', async () => {
   const f = desktop(); f.render(); await tick()
-  const ptt = f.render().button('长按说话 (PTT)')
+  const ptt = f.render().button('按住说话')
   const key = { code: 'Space', preventDefault() {} }
   ptt.onKeyDown(key); ptt.onKeyDown({ ...key, repeat: true }); await tick(); ptt.onKeyUp(key); await tick()
   const upload = f.calls.at(-1)
@@ -124,7 +124,7 @@ test('releasing while permission is pending and unmounting a hold discard late i
   const f = desktop(); f.render(); await tick()
   const gate = Promise.withResolvers()
   f.sandbox.navigator.mediaDevices.getUserMedia = () => gate.promise
-  const ptt = f.render().button('长按说话 (PTT)')
+  const ptt = f.render().button('按住说话')
   ptt.onKeyDown({ code: 'Space', preventDefault() {} }); await tick(); ptt.onPointerUp()
   gate.resolve(f.microphone); await tick(); assert.equal(f.stopped(), 1)
   ptt.onKeyDown({ code: 'Space', preventDefault() {} }); await tick(); f.dispose(); await tick()

@@ -22,7 +22,7 @@ test('bundle exports ESM entry points with no runtime dependencies', () => {
 
 test('patch inserts the custom preset with literal bilingual roster copy and required plugins', () => {
   assert.match(patch, /id: preset-cua\s+name: '@deepseek-ai\/dsh-agent-preset'\s+config:\s+id: cua/)
-  assert.match(patch, /name: 桌面操作 · Computer Use/)
+  assert.match(patch, /name: 操控电脑/)
   assert.match(patch, /description: 后台优先[^\n]+Background-first/)
   assert.match(patch, /id: cua-preset-model\s+name: '@local\/dsh-preset-cua\/model'/)
   assert.match(patch, /id: cua-preset-image-offload\s+name: '@local\/dsh-preset-cua\/image-offload'/)

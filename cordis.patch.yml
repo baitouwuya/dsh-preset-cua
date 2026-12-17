@@ -23,7 +23,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: cua
-        name: 桌面操作 · Computer Use
+        name: 操控电脑
         description: 后台优先，批量操作并验证结果。Background-first desktop automation with verified batches.
         order: 6
         plugins:

@@ -61,8 +61,9 @@ test('custom-openai-stt sends multipart WAV with Authorization and context promp
 })
 
 test('qwen3-asr-local manages NDJSON worker lifecycle, passes context and registers with host speechToText', async () => {
-  const sent = [], registered = []
-  const fakeSpawn = () => {
+  const sent = [], registered = [], spawnOpts = []
+  const fakeSpawn = (_cmd, _args, opts) => {
+    spawnOpts.push(opts)
     const child = new EventEmitter()
     child.stdin = new PassThrough()
     child.stdout = new PassThrough()
@@ -123,6 +124,8 @@ test('qwen3-asr-local manages NDJSON worker lifecycle, passes context and regist
   await stt.dispose()
   await unregister()
   assert.equal(sent.at(-1).cmd, 'quit')
+  assert.equal(typeof spawnOpts[0]?.cwd, 'string')
+  assert.ok(spawnOpts[0].cwd.length > 0)
 })
 
 test('createVoice routes qwen3-asr-local and custom-openai-stt with live context hotwords', async () => {

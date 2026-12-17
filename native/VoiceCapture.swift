@@ -8,6 +8,7 @@ import Foundation
     private var timer: Timer?
     private var pcm = Data()
     private var levels: [CGFloat] = []
+    private var squareSum = 0.0, windowFrames = 0
     var onLevel: (CGFloat) -> Void = { _ in }
     var onError: (String, String) -> Void = { _, _ in }
     var onLimit: () -> Void = {}
@@ -81,11 +82,15 @@ import Foundation
         }
         let count = min(Int(out.frameLength), 960000 - pcm.count / 2)
         pcm.append(Data(bytes: samples, count: count * 2))
-        for start in stride(from: 0, to: count, by: 533) {
-            let end = min(start + 533, count)
-            var sum = 0.0
-            for i in start..<end { let x = Double(samples[i]) / 32768; sum += x * x }
-            levels.append(min(1, sqrt(sum / Double(end - start)) * 6))
+        for i in 0..<count {
+            let x = Double(samples[i]) / 32768
+            squareSum += x * x
+            windowFrames += 1
+            if windowFrames == 533 {
+                levels.append(min(1, sqrt(squareSum / 533) * 6))
+                squareSum = 0
+                windowFrames = 0
+            }
         }
         if levels.count > 8 { levels.removeFirst(levels.count - 8) }
         if pcm.count == 1920000 { onLimit() }

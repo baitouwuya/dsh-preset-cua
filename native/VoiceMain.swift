@@ -7,7 +7,12 @@ import IOKit.hidsystem
     private var hotkey = "off"
     private var enabled = false
     private var capture: VoiceCapture?
-    private var source: String?
+    private var source: String? {
+        didSet {
+            // With hotkeys off, observe Escape only for the lifetime of a button hold.
+            if hotkey == "off" { monitor() }
+        }
+    }
     private var state = "idle", transcript = "", problem = ""
     private lazy var panel = VoicePanel(press: { [weak self] in self?.begin("button") },
         release: { [weak self] in self?.release("button") }, cancel: { [weak self] in self?.stop() },
@@ -52,7 +57,7 @@ import IOKit.hidsystem
         case "settings":
             enabled = msg["enabled"] as? Bool == true && msg["floatingWidget"] as? Bool == true
             let next = enabled ? msg["pttHotkey"] as? String ?? "off" : "off"
-            if next != hotkey || !enabled || monitors.isEmpty {
+            if next != hotkey || !enabled {
                 cancel("settings")
                 hotkey = next
                 monitor()
@@ -137,7 +142,7 @@ import IOKit.hidsystem
 
     private func monitor() {
         unmonitor()
-        guard enabled else { return }
+        guard enabled, hotkey != "off" || source == "button" else { return }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] in self?.key($0) }) {
             monitors.append(global)

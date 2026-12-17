@@ -66,10 +66,13 @@ import IOKit.hidsystem
             }
             render(immediateHide: true)
         case "status":
+            let prevState = state
+            let prevTranscript = transcript
             state = msg["state"] as? String ?? "idle"
             problem = msg["error"] as? String ?? ""
             transcript = msg["lastTranscript"] as? String ?? ""
-            render()
+            let silentFinish = prevState == "transcribing" && state == "idle" && problem.isEmpty && transcript == prevTranscript
+            render(immediateHide: silentFinish)
         case "stop": cancel("host", notify: false)
         case "hide": cancel("hidden"); hideTimer?.invalidate(); hideTimer = nil; wasActive = false; panel.show(false)
         case "show": if enabled { hideTimer?.invalidate(); hideTimer = nil; panel.show(true) }
@@ -142,9 +145,9 @@ import IOKit.hidsystem
         guard source == from, let data = capture?.finish() else { return }
         capture = nil
         source = nil
-        if data.isEmpty {
+        if data.count < 8000 {
             state = "idle"
-            send(["type": "ptt_cancel", "reason": "empty"])
+            send(["type": "ptt_cancel", "reason": data.isEmpty ? "empty" : "too_short"])
             render(immediateHide: true)
             return
         } else {

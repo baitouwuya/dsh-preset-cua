@@ -101,3 +101,21 @@ test('refuses retargeted or malformed recordings and surfaces transcription erro
   await assert.rejects(f.v.submitAudioBuffer(f.v.begin(), [1]), /worker failed/)
   assert.equal(f.v.snapshot().error, 'worker failed')
 })
+
+test('silent or empty transcription cancels quietly without entering error state', async () => {
+  const { v, result, sent, agent } = fixture()
+  result.resolve({ text: '   ' })
+  await v.submitAudioBuffer(v.begin(), Buffer.from('wav'))
+  assert.equal(sent.length, 0)
+  assert.equal(v.snapshot().state, 'idle')
+  assert.equal(v.snapshot().error, undefined)
+  assert.equal(v.snapshot().lastTranscript, undefined)
+
+  const f2 = fixture()
+  f2.agent.status = 'running'
+  f2.result.resolve({ text: '' })
+  await f2.v.submitAudioBuffer(f2.v.begin(), Buffer.from('wav'))
+  assert.equal(f2.sent.length, 0)
+  assert.equal(f2.v.snapshot().state, 'executing')
+  assert.equal(f2.v.snapshot().error, undefined)
+})

@@ -20,6 +20,7 @@
     "./rules": "./lib/rules.js",
     "./copilot": "./lib/copilot.js",
     "./copilot-settings": "./lib/copilot-settings.js",
+    "./voice-helper": "./lib/voice-helper.js",
     "./client": "./lib/client.js"
   },
   "files": [

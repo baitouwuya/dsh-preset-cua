@@ -47,6 +47,7 @@ function host() {
 
 test('settings reject invalid types, ranges, provider changes and unknown fields before persistence', () => {
   assert.deepEqual(validateSettings({}), defaults)
+  assert.equal(validateSettings({ pttHotkey: 'off' }).pttHotkey, 'off')
   for (const patch of [{ enabled: 1 }, { defaultEffort: 'medium' }, { sttProvider: 'auto' }, { floatingWidget: 1 },
     { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 }, { maxTurnsSinceCompact: 1 },
     { pttHotkey: 'x' }, { other: 1 }]) assert.throws(() => validateSettings(patch), TypeError)
@@ -86,8 +87,13 @@ test('WAV upload, native PCM and Stop use the same coordinator; disabling invali
   await request({ action: 'settings', settings: { enabled: false } })
   await c.submitAudioBuffer(late, Buffer.alloc(2), 'pcm')
   assert.equal(prompts.length, 2)
-  assert.deepEqual(emitted.map(e => e[0]), ['cua-copilot/stop', 'cua-copilot/settings'])
-  assert.equal(emitted[1][1].enabled, false)
+  const updates = emitted.filter(([name]) => name === 'cua-copilot/status').map(([, status]) => status)
+  assert.deepEqual(updates.map(s => s.state), ['listening', 'transcribing', 'executing', 'listening',
+    'transcribing', 'steering', 'idle', 'listening', 'idle'])
+  assert.equal(updates[2].lastTranscript, 'test')
+  const controls = emitted.filter(([name]) => name !== 'cua-copilot/status')
+  assert.deepEqual(controls.map(e => e[0]), ['cua-copilot/stop', 'cua-copilot/settings'])
+  assert.equal(controls[1][1].enabled, false)
   assert.equal((await request({ action: 'listen' })).code, 409)
   dispose(); assert.equal(services.route, undefined)
 })

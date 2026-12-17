@@ -184,3 +184,26 @@ test('voice pipeline corrects normal dictation but never runs LLM correction on 
   assert.equal(correctCalls, 1)
   assert.deepEqual(sent, ['打开飞书'])
 })
+
+test('ASR corrector expires stale apps after TTL and drops explicitly quit apps', () => {
+  let clock = 10_000
+  const ctx = mockCtx(undefined)
+  const agent = { id: 's1' }
+  ctx.agents.set('s1', agent)
+  const corrector = createAsrCorrector(ctx, () => ({ ...defaults, voiceCorrection: true }), {
+    appTtlMs: 180_000,
+    now: () => clock,
+  })
+  ctx.emit('cua/operation-submit', { sessionId: 's1', method: 'activate', target: { appId: 'dev.zed.Zed' } })
+  assert.deepEqual(corrector.contextFor(agent).apps, ['Zed'])
+
+  // Quit drops the closed app immediately.
+  ctx.emit('cua/operation-submit', { sessionId: 's1', method: 'quitApp', target: { appId: 'dev.zed.Zed' } })
+  assert.equal(corrector.contextFor(agent).apps, undefined)
+
+  // TTL drops apps untouched for > 3 minutes while preserving recent ones.
+  ctx.emit('cua/operation-submit', { sessionId: 's1', method: 'activate', target: { appId: 'dev.zed.Zed' } })
+  clock += 200_000
+  ctx.emit('cua/operation-submit', { sessionId: 's1', method: 'activate', target: { appId: 'com.google.Chrome' } })
+  assert.deepEqual(corrector.contextFor(agent).apps, ['Chrome'])
+})

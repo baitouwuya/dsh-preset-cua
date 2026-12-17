@@ -121,12 +121,30 @@ final class VoicePCM: @unchecked Sendable {
     private func open() {
         guard engine == nil else { return }
         let audio = AVAudioEngine(), input = audio.inputNode
+        // Enable macOS hardware Acoustic Echo Cancellation (VoiceProcessingIO) so speaker playback
+        // (videos, music, meetings) is subtracted from microphone capture before ASR.
+        do {
+            try input.setVoiceProcessingEnabled(true)
+            input.isVoiceProcessingBypassed = false
+            input.isVoiceProcessingAGCEnabled = true
+            if #available(macOS 14.0, *) {
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                    enableAdvancedDucking: false,
+                    duckingLevel: .min
+                )
+            }
+        } catch {
+            // Fall back cleanly if an external/virtual audio device does not support VoiceProcessingIO.
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0,
               let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: format, to: mono) else {
             return onError("input_error", "No usable microphone")
         }
+        // VoiceProcessingIO on Apple Silicon exposes a multi-channel bus (e.g. 9 ch) where
+        // channel 0 is the hardware AEC-processed voice signal; isolate channel 0 cleanly.
+        if format.channelCount > 1 { converter.channelMap = [0] }
         do {
             let sink = samples
             try input.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] block, _ in

@@ -42,10 +42,23 @@ test('ASR corrector collects app, OCR terms and recent transcripts, picks off ef
     },
   }
   const ctx = mockCtx(llm)
-  const agent = { id: 's1', session: { title: '无边记画画' } }
+  const agent = {
+    id: 's1',
+    session: {
+      seq: 12,
+      async readEvents() {
+        return [
+          { type: 'session/title', data: { title: '无边记画画' } },
+          { type: 'user/message', data: { content: [{ type: 'text', text: '打开Zed写点东西' }] } },
+          { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已打开 Zed 并写入内容。' }] } } },
+        ]
+      },
+    },
+  }
   ctx.agents.set('s1', agent)
   const corrector = createAsrCorrector(ctx, () => ({ ...defaults, voiceCorrection: true }))
-  ctx.emit('cua/operation-submit', { sessionId: 's1', target: { appName: '无边记', windowTitle: '画板 1' } })
+  ctx.emit('cua/operation-submit', { sessionId: 's1', target: { appId: 'dev.zed.Zed' } })
+  ctx.emit('cua/operation-submit', { sessionId: 's1', target: { appId: 'com.apple.freeform', windowTitle: '画板 1' } })
   ctx.emit('tools/result', { agent, name: 'cua_ocr' }, { value: { items: [{ text: '蓝色' }, { text: '心形' }] } })
   corrector.record(agent, '画一个心形')
 
@@ -55,10 +68,11 @@ test('ASR corrector collects app, OCR terms and recent transcripts, picks off ef
   assert.equal(seen[1].purpose, 'asr-correction')
   assert.deepEqual(seen[1].payload, {
     raw: '把那个新型改成篮色',
-    app: '无边记',
+    apps: ['Zed', '无边记 (Freeform)'],
     window: '画板 1',
     session: '无边记画画',
-    recent: ['画一个心形'],
+    recentUser: ['画一个心形', '打开Zed写点东西'],
+    recentAssistant: ['已打开 Zed 并写入内容。'],
     screenTerms: ['蓝色', '心形'],
   })
 })

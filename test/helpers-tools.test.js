@@ -86,3 +86,32 @@ test('kit.findAx extracts matching element IDs cleanly', () => {
   const sample = '- [12] AXButton "绘图工具"\n- [18] AXButton "插入形状"\n- [22] AXCheckBox "颜色"'
   assert.deepEqual(findAx(sample, /绘图|形状/).map(m => m.id), ['12', '18'])
 })
+
+test('cua_draw_path supports cubic bezier curves and automatic dashed stroke splitting', () => {
+  const solid = resolveDrawStrokes({
+    shapes: [{ kind: 'bezier', controlPoints: [[0, 0], [50, 100], [150, 100], [200, 0]], samples: 20 }],
+  })
+  assert.equal(solid.length, 1)
+  assert.equal(solid[0].points.length, 21)
+  assert.deepEqual(solid[0].points[0], [0, 0])
+  assert.deepEqual(solid[0].points[20], [200, 0])
+
+  const dashed = resolveDrawStrokes({
+    windowBounds: { x: 100, y: 50, width: 500, height: 400 },
+    imageSize: { width: 1000, height: 800 },
+    shapes: [{ kind: 'bezier', controlPoints: [[0, 0], [100, 50], [200, 0]], dashed: true, dashPx: 30, gapPx: 20, durationMs: 600 }],
+  })
+  assert.ok(dashed.length >= 3, `expected >= 3 dashes, got ${dashed.length}`)
+  assert.deepEqual(dashed[0].points[0], [100, 50])
+  assert.ok(dashed.every(s => s.points.length >= 2 && s.durationMs >= 60))
+})
+
+test('cua_act infers op when key/click/scroll/sleep fields are provided without explicit op', () => {
+  assert.deepEqual(resolveActActions({ key: 'escape' }), [{ op: 'key', key: 'escape' }])
+  assert.deepEqual(resolveActActions({ x: 50, y: 80 }), [{ op: 'click', x: 50, y: 80 }])
+  assert.deepEqual(resolveActActions({ dy: -5 }), [{ op: 'scroll', dy: -5 }])
+  assert.deepEqual(resolveActActions({ ms: 120 }), [{ op: 'sleep', ms: 120 }])
+  assert.deepEqual(resolveActActions({ actions: [{ key: 'z', modifiers: ['command'] }] }), [
+    { op: 'key', key: 'z', modifiers: ['command'] },
+  ])
+})

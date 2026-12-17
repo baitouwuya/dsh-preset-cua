@@ -229,6 +229,7 @@ import IOKit.hidsystem
     }
 
     private func key(_ event: NSEvent) {
+        if let cg = event.cgEvent, cg.getIntegerValueField(.eventSourceUnixProcessID) != 0 { return }
         let code = event.keyCode, flags = event.modifierFlags
         if event.type == .keyDown && code == 53 && !event.isARepeat {
             if source != nil { cancel("escape") }

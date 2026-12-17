@@ -163,6 +163,10 @@ test('same ToolStep barrier recognizes physical failures, including legacy Escap
     }
     assert.equal(f.guard({ name: 'cua_ocr', toolStep }), undefined)
   }
+  const alreadyFrontStep = {}
+  await f.emit('tools/result', { toolStep: alreadyFrontStep, name: 'cua', arguments: { method: 'activate' }, agent: f.a },
+    { isError: false, value: { dispatched: false, foregroundChanged: false } })
+  assert.equal(f.guard({ name: 'cua', arguments: { method: 'pressKey' }, toolStep: alreadyFrontStep }), undefined)
 })
 
 test('a grant lost after watch releases capture without posting a plan', async () => {

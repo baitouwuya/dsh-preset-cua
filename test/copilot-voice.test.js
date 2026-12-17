@@ -119,3 +119,18 @@ test('silent or empty transcription cancels quietly without entering error state
   assert.equal(f2.v.snapshot().state, 'executing')
   assert.equal(f2.v.snapshot().error, undefined)
 })
+
+test('auto sttProvider follows DSH default (omits providerId) and supports deepseek-asr override', async () => {
+  const f = fixture()
+  f.settings.sttProvider = 'auto'
+  f.result.resolve({ text: '向左移' })
+  await f.v.submitAudioBuffer(f.v.begin(), Buffer.from('wav'))
+  assert.equal('providerId' in f.calls[0][0], false)
+  assert.equal(f.sent[0][1], '向左移')
+
+  const f2 = fixture()
+  f2.settings.sttProvider = 'deepseek-asr'
+  f2.result.resolve({ text: '点确定' })
+  await f2.v.submitAudioBuffer(f2.v.begin(), Buffer.from('wav'))
+  assert.equal(f2.calls[0][0].providerId, 'deepseek-asr')
+})

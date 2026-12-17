@@ -14,6 +14,8 @@ import IOKit.hidsystem
         }
     }
     private var state = "idle", transcript = "", problem = ""
+    private var hideTimer: Timer?
+    private var wasActive = false
     private lazy var panel = VoicePanel(press: { [weak self] in self?.begin("button") },
         release: { [weak self] in self?.release("button") }, cancel: { [weak self] in self?.stop() },
         focus: { [weak self] in self?.send(["type": "focus_cua"]) })
@@ -62,25 +64,64 @@ import IOKit.hidsystem
                 hotkey = next
                 monitor()
             }
-            render()
-            panel.show(enabled)
+            render(immediateHide: true)
         case "status":
             state = msg["state"] as? String ?? "idle"
             problem = msg["error"] as? String ?? ""
             transcript = msg["lastTranscript"] as? String ?? ""
             render()
         case "stop": cancel("host", notify: false)
-        case "hide": cancel("hidden"); panel.show(false)
-        case "show": if enabled { panel.show(true) }
+        case "hide": cancel("hidden"); hideTimer?.invalidate(); hideTimer = nil; wasActive = false; panel.show(false)
+        case "show": if enabled { hideTimer?.invalidate(); hideTimer = nil; panel.show(true) }
         case "quit": NSApp.terminate(nil)
         default: send(["type": "error", "code": "protocol_error", "message": "Unknown command"])
         }
     }
 
-    private func render() {
+    private func isActive(_ s: String) -> Bool {
+        ["listening", "transcribing", "executing", "steering"].contains(s)
+    }
+
+    private func render(immediateHide: Bool = false) {
         let key = ["right_option": "右 ⌥", "option+space": "⌥ Space", "f5": "F5"][hotkey] ?? "光球"
         let hint = !problem.isEmpty ? problem : transcript.isEmpty ? "按住 \(key) 说话" : transcript
-        panel.update(state: capture == nil ? state : "listening", hint: hint)
+        let effective = capture == nil ? state : "listening"
+        panel.update(state: effective, hint: hint)
+        hideTimer?.invalidate()
+        hideTimer = nil
+        guard enabled else {
+            wasActive = false
+            panel.show(false)
+            return
+        }
+        if isActive(effective) {
+            wasActive = true
+            panel.show(true)
+            return
+        }
+        if effective == "error" {
+            wasActive = false
+            panel.show(true)
+            hideTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isActive(self.capture == nil ? self.state : "listening") else { return }
+                    self.panel.show(false)
+                }
+            }
+            return
+        }
+        if immediateHide || !wasActive {
+            wasActive = false
+            panel.show(false)
+            return
+        }
+        wasActive = false
+        hideTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isActive(self.capture == nil ? self.state : "listening") else { return }
+                self.panel.show(false)
+            }
+        }
     }
 
     private func begin(_ from: String) {
@@ -104,6 +145,8 @@ import IOKit.hidsystem
         if data.isEmpty {
             state = "idle"
             send(["type": "ptt_cancel", "reason": "empty"])
+            render(immediateHide: true)
+            return
         } else {
             state = "transcribing"
             send(["type": "ptt_audio", "pcmBase64": data.base64EncodedString(),
@@ -119,7 +162,7 @@ import IOKit.hidsystem
         source = nil
         state = "idle"
         if notify { send(["type": "ptt_cancel", "reason": reason]) }
-        render()
+        render(immediateHide: true)
     }
 
     private func fail(_ code: String, _ detail: String) {

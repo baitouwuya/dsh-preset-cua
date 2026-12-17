@@ -123,14 +123,27 @@ private final class CapsuleLabel: NSTextField {
     }
 
     func show(_ visible: Bool) {
-        animation?.invalidate()
-        if !visible { orderOut(nil); return }
-        orderFrontRegardless()
-        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.orb.tick() }
+        if !visible {
+            animation?.invalidate()
+            animation = nil
+            orderOut(nil)
+            return
         }
-        animation = timer
-        RunLoop.main.add(timer, forMode: .common)
+        if !isVisible {
+            alphaValue = 0
+            orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.14
+                animator().alphaValue = 1
+            }
+        }
+        if animation == nil {
+            let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.orb.tick() }
+            }
+            animation = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
     }
 
     func meter(_ value: CGFloat) { orb.rms = value }

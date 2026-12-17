@@ -32,6 +32,7 @@ try { await pending } finally { await engine.release(windowId) }
 - `request()` returns a promise with `.id` immediately. Failures reject with `error.code` and the
   native reply in `error.details`. `TRANSPORT_LOST` means effects are unknown; this handle is dead.
   The bridge waits for `ready` and generates IDs. `timeoutMs` is a whole-job limit (1–120000, default 30000).
+- `owner {windowId}` → `{pid}` reads only window ownership metadata for a Host-selected window, before capture or input. The Host must still authorize the binding.
 - `ping` → `{pong:true}`. `watch {windowId,pid}` (positive integers) → `{generation,windowId,pid,width,height,bounds}`.
   `generation` is opaque. `bounds` are global screen points; **all command coordinates are pixels
   of this watch, origin top left**, not model-resized screenshot pixels. `region` = `{x,y,width,height}` (integer).

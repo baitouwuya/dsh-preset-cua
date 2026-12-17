@@ -6,10 +6,13 @@ import IOKit.hidsystem
     private var monitors: [Any] = []
     private var hotkey = "off"
     private var enabled = false
-    private var capture: VoiceCapture?
+    private let capture = VoiceCapture()
+    private var warmMode = "smart"
+    private var cooldown: Task<Void, Never>?
+    private var inCooldown = false
     private var source: String? {
         didSet {
-            // With hotkeys off, observe Escape only for the lifetime of a button hold.
+            // With PTT disabled, only active work needs an Escape monitor.
             if hotkey == "off" { monitor() }
         }
     }
@@ -28,6 +31,9 @@ import IOKit.hidsystem
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        capture.onError = { [weak self] code, message in self?.fail(code, message) }
+        capture.onLevel = { [weak self] value in self?.panel.meter(value) }
+        capture.onLimit = { [weak self] in self?.cancel("time_limit") }
         send(["type": "ready", "pid": ProcessInfo.processInfo.processIdentifier,
               "accessibility": AXIsProcessTrusted(), "micStatus": VoiceCapture.micStatus])
         DispatchQueue.global().async {
@@ -40,7 +46,8 @@ import IOKit.hidsystem
 
     func applicationWillTerminate(_ notification: Notification) {
         unmonitor()
-        _ = capture?.finish()
+        cooldown?.cancel()
+        capture.shutdown()
     }
 
     private func send(_ message: [String: Any]) {
@@ -58,19 +65,29 @@ import IOKit.hidsystem
         switch msg["type"] as? String {
         case "settings":
             enabled = msg["enabled"] as? Bool == true && msg["floatingWidget"] as? Bool == true
+            let mode = msg["micWarmMode"] as? String ?? "smart"
+            guard ["always", "smart", "off"].contains(mode) else {
+                return send(["type": "error", "code": "protocol_error", "message": "Invalid micWarmMode"])
+            }
+            warmMode = mode
             let next = enabled ? msg["pttHotkey"] as? String ?? "off" : "off"
             if next != hotkey || !enabled {
                 cancel("settings")
                 hotkey = next
                 monitor()
             }
+            refreshWarmth()
             render(immediateHide: true)
+            send(["type": "settings_applied", "micWarmMode": warmMode])
         case "status":
             let prevState = state
             let prevTranscript = transcript
             state = msg["state"] as? String ?? "idle"
             problem = msg["error"] as? String ?? ""
             transcript = msg["lastTranscript"] as? String ?? ""
+            if isActive(prevState) && !isActive(state) { startCooldown() }
+            refreshWarmth()
+            if hotkey == "off" && isActive(prevState) != isActive(state) { monitor() }
             let silentFinish = prevState == "transcribing" && state == "idle" && problem.isEmpty && transcript == prevTranscript
             render(immediateHide: silentFinish)
         case "stop": cancel("host", notify: false)
@@ -88,7 +105,7 @@ import IOKit.hidsystem
     private func render(immediateHide: Bool = false) {
         let key = ["right_option": "右 ⌥", "option+space": "⌥ Space", "f5": "F5"][hotkey] ?? "光球"
         let hint = !problem.isEmpty ? problem : transcript.isEmpty ? "按住 \(key) 说话" : transcript
-        let effective = capture == nil ? state : "listening"
+        let effective = source == nil ? state : "listening"
         panel.update(state: effective, hint: hint)
         hideTimer?.invalidate()
         hideTimer = nil
@@ -107,7 +124,7 @@ import IOKit.hidsystem
             panel.show(true)
             hideTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, !self.isActive(self.capture == nil ? self.state : "listening") else { return }
+                    guard let self, !self.isActive(self.source == nil ? self.state : "listening") else { return }
                     self.panel.show(false)
                 }
             }
@@ -121,49 +138,61 @@ import IOKit.hidsystem
         wasActive = false
         hideTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.isActive(self.capture == nil ? self.state : "listening") else { return }
+                guard let self, !self.isActive(self.source == nil ? self.state : "listening") else { return }
                 self.panel.show(false)
             }
         }
     }
 
+    private func refreshWarmth() {
+        capture.warm(enabled && (warmMode == "always" || (warmMode == "smart" && (source != nil || isActive(state) || inCooldown))))
+    }
+
+    private func startCooldown() {
+        cooldown?.cancel()
+        inCooldown = true
+        cooldown = Task {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            inCooldown = false
+            refreshWarmth()
+        }
+    }
+
     private func begin(_ from: String) {
-        guard enabled, capture == nil, !["listening", "transcribing"].contains(state) else { return }
-        let job = VoiceCapture()
-        capture = job
+        guard enabled, source == nil, !["listening", "transcribing"].contains(state) else { return }
         source = from
         problem = ""
         send(["type": "ptt_start", "source": from])
+        capture.begin()
+        if source != nil { refreshWarmth() }
         render()
-        job.onError = { [weak self] code, message in self?.fail(code, message) }
-        job.onLevel = { [weak self] value in self?.panel.meter(value) }
-        job.onLimit = { [weak self] in self?.cancel("time_limit") }
-        job.start()
     }
 
     private func release(_ from: String) {
-        guard source == from, let data = capture?.finish() else { return }
-        capture = nil
-        source = nil
-        if data.count < 8000 {
-            state = "idle"
-            send(["type": "ptt_cancel", "reason": data.isEmpty ? "empty" : "too_short"])
-            render(immediateHide: true)
-            return
-        } else {
-            state = "transcribing"
-            send(["type": "ptt_audio", "pcmBase64": data.base64EncodedString(),
-                  "durationMs": data.count / 32, "sampleRate": 16000])
+        guard source == from else { return }
+        startCooldown()
+        capture.release { [weak self] data in
+            guard let self else { return }
+            source = nil
+            if let data {
+                state = "transcribing"
+                send(["type": "ptt_audio", "pcmBase64": data.base64EncodedString(),
+                      "durationMs": data.count / 32, "sampleRate": 16000])
+            } else {
+                state = "idle"
+                send(["type": "ptt_cancel", "reason": "too_short"])
+            }
+            refreshWarmth()
+            render(immediateHide: data == nil)
         }
-        render()
     }
 
     private func cancel(_ reason: String, notify: Bool = true) {
-        guard let job = capture else { return }
-        _ = job.finish()
-        capture = nil
+        guard source != nil else { return }
+        capture.cancel()
         source = nil
         state = "idle"
+        startCooldown()
         if notify { send(["type": "ptt_cancel", "reason": reason]) }
         render(immediateHide: true)
     }
@@ -188,7 +217,7 @@ import IOKit.hidsystem
 
     private func monitor() {
         unmonitor()
-        guard enabled, hotkey != "off" || source == "button" else { return }
+        guard enabled, hotkey != "off" || source == "button" || isActive(state) else { return }
         let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .keyUp]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] in self?.key($0) }) {
             monitors.append(global)
@@ -201,7 +230,11 @@ import IOKit.hidsystem
 
     private func key(_ event: NSEvent) {
         let code = event.keyCode, flags = event.modifierFlags
-        if event.type == .keyDown && code == 53 { return cancel("escape") }
+        if event.type == .keyDown && code == 53 && !event.isARepeat {
+            if source != nil { cancel("escape") }
+            else if isActive(state) { stop() }
+            return
+        }
         guard hotkey != "off", source != "button" else { return }
         let mods = flags.intersection([.command, .control, .shift, .option])
         if hotkey == "right_option" {

@@ -33,6 +33,13 @@ struct TargetGuard {
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     }
+    static func owner(of windowId: CGWindowID) throws -> pid_t {
+        guard let pid = try visible().first(where: { $0.id == windowId })?.pid else {
+            throw Fault("WINDOW_LOST", "Visible window required")
+        }
+        return pid
+    }
+
     init(windowId: CGWindowID, pid: pid_t) throws {
         let list = try Self.visible()
         guard let win = list.first(where: { $0.id == windowId && $0.pid == pid }), !win.bounds.isEmpty,

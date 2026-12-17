@@ -111,7 +111,7 @@ private struct Request: Decodable {
             if job != nil {
                 releaseId = r.id; cancel(Fault("CANCELLED", "Target released")); return
             }
-        case "watch", "run_plan", "act", "draw_path", "ocr", "find_color", "wait_settle": break
+        case "owner", "watch", "run_plan", "act", "draw_path", "ocr", "find_color", "wait_settle": break
         default: reply(r.id, error: Fault("UNKNOWN_COMMAND", "Unknown command")); return
         }
         guard job == nil else { return reply(r.id, error: Fault("BUSY", "One operation at a time")) }
@@ -153,6 +153,7 @@ private struct Request: Decodable {
     private func execute(_ r: Request) async throws -> JSON {
         if r.cmd == "release" { await closeWatch(); return [:] }
         guard let window = r.windowId, window > 0 else { throw Fault("INVALID_ARGUMENT", "windowId required") }
+        if r.cmd == "owner" { return ["pid": try TargetGuard.owner(of: window)] }
         if r.cmd == "watch" {
             guard let pid = r.pid, pid > 0 else { throw Fault("INVALID_ARGUMENT", "Owning pid required") }
             await closeWatch()

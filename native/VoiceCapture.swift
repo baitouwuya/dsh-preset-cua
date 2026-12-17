@@ -1,14 +1,72 @@
 import AVFoundation
 import Foundation
 
-// One instance per hold. Permission and tap callbacks cannot resume a released hold.
+// Only converted PCM crosses between the hardware tap and the UI. A retired tap
+// keeps its own buffer and can never append to the replacement input device.
+final class VoicePCM: @unchecked Sendable {
+    private let lock = NSLock()
+    private var history = [UInt8](repeating: 0, count: historyBytes)
+    private var head = 0, used = 0
+    private var recording: Data?
+    private var prefixBytes = 0
+    private var rms: CGFloat = 0
+    static let historyBytes = 12_800
+
+    func append(_ bytes: Data, level: CGFloat) {
+        lock.withLock {
+            rms = level
+            let n = min(bytes.count, Self.historyBytes)
+            let end = bytes.endIndex, start = end - n, first = min(n, Self.historyBytes - head)
+            history.withUnsafeMutableBytes { dest in
+                guard let ptr = dest.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                bytes.copyBytes(to: ptr + head, from: start..<(start + first))
+                bytes.copyBytes(to: ptr, from: (start + first)..<end)
+            }
+            head = (head + n) % Self.historyBytes
+            used = min(Self.historyBytes, used + n)
+            if recording != nil {
+                let space = 1_920_000 - recording!.count
+                recording!.append(bytes.prefix(space))
+            }
+        }
+    }
+    func begin() {
+        lock.withLock {
+            let start = (head - used + Self.historyBytes) % Self.historyBytes
+            let first = min(used, Self.historyBytes - start)
+            var prefix = Data(history[start..<(start + first)])
+            prefix.append(contentsOf: history.prefix(used - first))
+            prefixBytes = used
+            recording = prefix
+        }
+    }
+    func acceptsRelease(held: TimeInterval) -> Bool {
+        lock.withLock { held >= 0.220 && (recording?.count ?? 0) - prefixBytes >= 7_000 }
+    }
+    func finish() -> Data {
+        lock.withLock {
+            defer { recording = nil; prefixBytes = 0 }
+            return recording ?? Data()
+        }
+    }
+    func discard() {
+        lock.withLock {
+            recording = nil; prefixBytes = 0
+            head = 0; used = 0
+        }
+    }
+    var level: CGFloat { lock.withLock { rms } }
+}
+
 @MainActor final class VoiceCapture {
     private var engine: AVAudioEngine?
-    private var active = true
+    private var observer: NSObjectProtocol?
+    private var samples = VoicePCM()
+    private var press: TimeInterval?
+    private var holdID = UUID()
     private var timer: Timer?
-    private var pcm = Data()
-    private var levels: [CGFloat] = []
-    private var squareSum = 0.0, windowFrames = 0
+    private var tail: Task<Void, Never>?
+    private var keepWarm = false
     var onLevel: (CGFloat) -> Void = { _ in }
     var onError: (String, String) -> Void = { _, _ in }
     var onLimit: () -> Void = {}
@@ -22,19 +80,45 @@ import Foundation
         }
     }
 
-    func start() {
-        if Self.micStatus == "notDetermined" {
-            AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
-                DispatchQueue.main.async { self?.open(allowed) }
-            }
-        } else {
-            open(Self.micStatus == "authorized")
-        }
+    func warm(_ wanted: Bool) {
+        guard wanted != keepWarm else { return }
+        keepWarm = wanted
+        if wanted && Self.micStatus == "authorized" { open() }
+        if !wanted && press == nil { close() }
     }
 
-    private func open(_ allowed: Bool) {
-        guard active else { return }
+    func begin() {
+        guard press == nil else { return }
+        holdID = UUID()
+        let id = holdID
+        press = ProcessInfo.processInfo.systemUptime
+        samples.begin()
+        let clock = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let press = self.press else { return }
+                if ProcessInfo.processInfo.systemUptime - press >= 60 { self.onLimit() }
+                else { self.onLevel(self.samples.level) }
+            }
+        }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
+        if Self.micStatus == "notDetermined" {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
+                DispatchQueue.main.async {
+                    guard let self, self.press != nil, self.holdID == id else { return }
+                    self.startAuthorized(allowed)
+                }
+            }
+        } else { startAuthorized(Self.micStatus == "authorized") }
+    }
+
+    private func startAuthorized(_ allowed: Bool) {
         guard allowed else { return onError("permission_error", "请允许麦克风访问 · Allow microphone access") }
+        open()
+    }
+
+    private func open() {
+        guard engine == nil else { return }
         let audio = AVAudioEngine(), input = audio.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0,
@@ -43,33 +127,38 @@ import Foundation
             return onError("input_error", "No usable microphone")
         }
         do {
-            // Hardware taps may deliver >=100 ms at a time. Meter individual 1/30 s windows.
-            try input.installAudioTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: nil) { [weak self] block, _ in
-                DispatchQueue.main.async {
-                    guard let self, self.active else { return }
-                    self.append(AVAudioPCMBuffer(copying: block), using: converter)
+            let sink = samples
+            try input.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] block, _ in
+                do { try Self.convert(AVAudioPCMBuffer(copying: block), converter, sink) }
+                catch {
+                    DispatchQueue.main.async {
+                        guard let self, self.samples === sink else { return }
+                        self.close()
+                        self.onError("conversion_error", error.localizedDescription)
+                    }
                 }
             }
             engine = audio
             try audio.start()
-            let deadline = ProcessInfo.processInfo.systemUptime + 60
-            let clock = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audio, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if ProcessInfo.processInfo.systemUptime >= deadline { return self.onLimit() }
-                    if !self.levels.isEmpty { self.onLevel(self.levels.removeFirst()) }
+                    guard let self, self.samples === sink else { return }
+                    let held = self.press != nil
+                    self.close()
+                    if held { self.onError("input_changed", "Microphone changed during capture") }
+                    if self.keepWarm && Self.micStatus == "authorized" { self.open() }
                 }
             }
-            timer = clock
-            RunLoop.main.add(clock, forMode: .common)
-        } catch { onError("capture_error", error.localizedDescription) }
+        } catch {
+            close()
+            onError("capture_error", error.localizedDescription)
+        }
     }
 
-    private func append(_ input: AVAudioPCMBuffer, using converter: AVAudioConverter) {
+    nonisolated private static func convert(_ input: AVAudioPCMBuffer, _ converter: AVAudioConverter, _ sink: VoicePCM) throws {
         let frames = ceil(Double(input.frameLength) * 16000 / input.format.sampleRate)
-        guard let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: AVAudioFrameCount(frames) + 32) else {
-            return onError("conversion_error", "Could not allocate PCM buffer")
-        }
+        guard let out = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: AVAudioFrameCount(frames) + 32)
+        else { throw NSError(domain: "PCM allocation", code: 1) }
         var supplied = false, error: NSError?
         let result = converter.convert(to: out, error: &error) { _, status in
             if supplied { status.pointee = .noDataNow; return nil }
@@ -77,31 +166,48 @@ import Foundation
             status.pointee = .haveData
             return input
         }
-        guard result != .error, let samples = out.int16ChannelData?[0] else {
-            return onError("conversion_error", error?.localizedDescription ?? "PCM conversion failed")
+        guard result != .error, let ptr = out.int16ChannelData?[0] else {
+            throw error ?? NSError(domain: "PCM conversion", code: 1)
         }
-        let count = min(Int(out.frameLength), 960000 - pcm.count / 2)
-        pcm.append(Data(bytes: samples, count: count * 2))
-        for i in 0..<count {
-            let x = Double(samples[i]) / 32768
-            squareSum += x * x
-            windowFrames += 1
-            if windowFrames == 533 {
-                levels.append(min(1, sqrt(squareSum / 533) * 6))
-                squareSum = 0
-                windowFrames = 0
-            }
-        }
-        if levels.count > 8 { levels.removeFirst(levels.count - 8) }
-        if pcm.count == 1920000 { onLimit() }
+        let count = Int(out.frameLength)
+        guard count > 0 else { return }
+        var sum = 0.0
+        for i in 0..<count { let x = Double(ptr[i]) / 32768; sum += x * x }
+        sink.append(Data(bytes: ptr, count: count * 2), level: min(1, sqrt(sum / Double(count)) * 6))
     }
 
-    func finish() -> Data {
-        active = false
-        timer?.invalidate()
-        engine?.stop()
-        engine?.inputNode.removeTap(onBus: 0)
-        engine = nil
-        return pcm
+    func release(_ callback: @escaping (Data?) -> Void) {
+        guard tail == nil, let press else { return }
+        guard samples.acceptsRelease(held: ProcessInfo.processInfo.systemUptime - press) else {
+            cancel()
+            callback(nil)
+            return
+        }
+        tail = Task {
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            let bytes = samples.finish()
+            endHold()
+            callback(bytes)
+        }
     }
+    private func endHold() {
+        timer?.invalidate(); timer = nil
+        tail = nil; press = nil
+        if !keepWarm { close() }
+    }
+    func cancel() {
+        tail?.cancel()
+        samples.discard()
+        endHold()
+    }
+    private func close() {
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        if let engine {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            self.engine = nil
+        }
+        samples = VoicePCM()
+    }
+    func shutdown() { keepWarm = false; cancel() }
 }

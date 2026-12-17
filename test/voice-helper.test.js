@@ -60,17 +60,18 @@ function fixture(t, { stubborn, overrides, ...options } = {}) {
 test('native NDJSON handles split/coalesced frames, submits PCM once and forwards status, settings and focus', async t => {
   const { ctx, children: [p], calls } = fixture(t)
   await until(() => p.messages.length === 2)
-  assert.deepEqual(p.messages, [{ type: 'settings', enabled: true, floatingWidget: true, pttHotkey: 'right_option' },
+  assert.deepEqual(p.messages, [{ type: 'settings', enabled: true, floatingWidget: true, pttHotkey: 'right_option', micWarmMode: 'smart' },
     { type: 'status', state: 'idle' }])
   p.send(start.slice(0, 7))
   p.send(start.slice(7) + audio + audio + frame('focus_cua'))
   await until(() => calls.length >= 3)
   assert.deepEqual(calls, [['listening', undefined, undefined], ['submit', 1, Buffer.from([1, 2, 3, 4]), 'pcm'], ['focus']])
   ctx.emit('cua-copilot/status', { state: 'steering', lastTranscript: '改为\n暂停' })
-  ctx.emit('cua-copilot/settings', { ...defaults, pttHotkey: 'off' })
+  ctx.emit('cua-copilot/settings', { ...defaults, pttHotkey: 'off', micWarmMode: 'always' })
   await until(() => p.messages.length === 5)
   assert.deepEqual(p.messages[3], { type: 'status', state: 'steering', lastTranscript: '改为\n暂停' })
   assert.equal(p.messages[4].pttHotkey, 'off')
+  assert.equal(p.messages[4].micWarmMode, 'always')
 })
 
 test('Escape discards only its capture; widget Stop and Host Stop invalidate late PCM', async t => {

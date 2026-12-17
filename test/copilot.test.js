@@ -48,7 +48,7 @@ function host() {
 test('settings reject invalid types, ranges, provider changes and unknown fields before persistence', () => {
   assert.deepEqual(validateSettings({}), defaults)
   assert.equal(validateSettings({ pttHotkey: 'off' }).pttHotkey, 'off')
-  for (const patch of [{ enabled: 1 }, { defaultEffort: 'medium' }, { sttProvider: 'invalid-asr' }, { floatingWidget: 1 },
+  for (const patch of [{ enabled: 1 }, { micWarmMode: 'sometimes' }, { defaultEffort: 'medium' }, { sttProvider: 'invalid-asr' }, { floatingWidget: 1 },
     { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 }, { maxTurnsSinceCompact: 1 },
     { pttHotkey: 'x' }, { other: 1 }]) assert.throws(() => validateSettings(patch), TypeError)
 })
@@ -102,10 +102,11 @@ test('config editor saves the settings row, preserves pin, feeds actual model an
   const { request, services, entry } = host()
   const c = services.cuaCopilot
   await c.startOrFocusCua()
-  const settings = { defaultEffort: 'off', maxRetainedImages: 3, keepRecentImages: 1 }
+  const settings = { micWarmMode: 'off', defaultEffort: 'off', maxRetainedImages: 3, keepRecentImages: 1 }
   assert.equal((await request({ action: 'settings', settings })).code, 200)
   assert.equal((await request({ action: 'settings', settings: { keepRecentImages: 3 } })).code, 400)
   assert.equal(entry.options.config.keepRecentImages, 1)
+  assert.equal(entry.options.config.micWarmMode, 'off')
   assert.equal((await c.getStatus()).sessionId, 'A')
   let startup, selection, image, cut
   const message = { content: Array(3).fill({ type: 'image' }) }
@@ -121,4 +122,20 @@ test('config editor saves the settings row, preserves pin, feeds actual model an
   applyImages({ ...ctx, on: (_, fn) => { image = fn } })
   await image(session, event)
   assert.deepEqual(cut.targets, [{ seq: 0, imageIndexes: [0, 1] }])
+})
+
+test('voice steer enqueues during plan cancellation; Stop and plugin disposal drain the owner', async () => {
+  const { services, agent, prompts, dispose } = host()
+  const c = services.cuaCopilot, stops = [], settled = Promise.withResolvers()
+  services.cuaPlans = { stop(owner) { stops.push(owner); return settled.promise } }
+  await c.startOrFocusCua()
+  agent.status = 'running'
+  const job = c.submitAudioBuffer(c.setHelperState('listening'), Buffer.alloc(2), 'pcm')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(stops, [agent])
+  assert.equal(prompts[0].mode, 'steer')
+  assert.equal(c.triggerStop(), settled.promise)
+  assert.equal(agent.status, 'idle')
+  settled.resolve(); await job; dispose()
+  assert.deepEqual(stops, [agent, undefined, undefined])
 })

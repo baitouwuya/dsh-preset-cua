@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createHelperTools, generateShapePoints, mapPointToGlobal, parseColorSpec, resolveActActions, resolveDrawStrokes } from '../lib/helpers-tools.js'
 import { findAx } from '../lib/kit.js'
 
+import { planParameters } from '../lib/plan-schema.js'
+
 const DSH_ALLOWED_SCHEMA_KEYS = new Set([
   'type', 'description', 'title', 'default', 'examples', 'enum', 'const',
   'required', 'properties', 'additionalProperties', 'items', 'oneOf',
@@ -13,6 +15,8 @@ function assertDshSchema(schema, path = '$') {
     assert.ok(DSH_ALLOWED_SCHEMA_KEYS.has(k), `Unsupported DSH JSON Schema keyword "${k}" at ${path}`)
     if (k === 'properties' && v && typeof v === 'object') {
       for (const [prop, sub] of Object.entries(v)) assertDshSchema(sub, `${path}.${prop}`)
+    } else if (k === 'oneOf') {
+      for (const sub of v) assertDshSchema(sub, path)
     } else if (k === 'items' && v && typeof v === 'object') {
       assertDshSchema(v, `${path}[]`)
     }
@@ -20,6 +24,7 @@ function assertDshSchema(schema, path = '$') {
 }
 
 test('helper tools expose strictly valid DSH JSON schemas', () => {
+  assertDshSchema(planParameters, 'cua_run_plan')
   const tools = createHelperTools()
   assert.deepEqual(tools.map(t => t.name), ['cua_draw_path', 'cua_find_color', 'cua_ocr', 'cua_act', 'cua_wait_settle'])
   for (const tool of tools) {

@@ -1,6 +1,8 @@
 - insert:
     - id: cua-preset-tools
       name: '@local/dsh-preset-cua'
+    - id: cua-plan-engine
+      name: '@local/dsh-preset-cua/plan-tool'
     - id: cua-copilot-settings
       name: '@local/dsh-preset-cua/copilot-settings'
       config:
@@ -39,7 +41,7 @@
                 Start in one call: cua.getApp(selector), app.getWindows(), app.getWindow(id), then
                 win.getAccessibilityTree({ details: true }) and win.getScreenshot() for visual grounding.
                 Prefer Level 4 background win.invoke(id) on current AX IDs and win.getAccessibilityTree({ showDiff: true }).
-                Batch deterministic clicks/keys in one call, verify once at the end.
+                Use cua_run_plan for predictable foreground sequences with per-step assertions.
                 For freehand drawing, curves, or shapes, ALWAYS call `cua_draw_path` (90Hz native smooth strokes with built-in
                 shapes: heart/circle/ellipse/star/rect/line/arc + custom polylines, auto-mapping screenshot pixels via windowBounds+imageSize);
                 NEVER loop win.drag() or win.mouseMove() point-by-point. Activate the drawing window once before calling `cua_draw_path`.
@@ -57,7 +59,7 @@
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              allow: [cua_run_code, ask_user_question, cua_draw_path, cua_find_color, cua_ocr, cua_act, cua_wait_settle]
+              allow: [cua_run_code, ask_user_question, cua_draw_path, cua_find_color, cua_ocr, cua_act, cua_wait_settle, cua_run_plan]
           - id: compaction
             name: cordis:group
             group: true

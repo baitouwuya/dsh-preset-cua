@@ -18,7 +18,7 @@ function fixture() {
     stop: () => { agent.status = 'idle' },
   }
   const v = createVoice({ speechController, on: (k, fn) => { listeners[k] = fn } }, sessions, () => settings)
-  return { v, agent, settings, provider, sessions, listeners, calls, sent, result }
+  return { v, agent, settings, provider, speechController, sessions, listeners, calls, sent, result }
 }
 
 test('local-only readiness, PCM WAV header, release dispatch, timestamps and executing state', async () => {
@@ -120,12 +120,12 @@ test('silent or empty transcription cancels quietly without entering error state
   assert.equal(f2.v.snapshot().error, undefined)
 })
 
-test('auto sttProvider follows DSH default (omits providerId) and supports deepseek-asr override', async () => {
+test('auto sttProvider follows DSH default (pins the selected provider) and supports deepseek-asr override', async () => {
   const f = fixture()
   f.settings.sttProvider = 'auto'
   f.result.resolve({ text: '向左移' })
   await f.v.submitAudioBuffer(f.v.begin(), Buffer.from('wav'))
-  assert.equal('providerId' in f.calls[0][0], false)
+  assert.equal(f.calls[0][0].providerId, 'deepseek-asr')
   assert.equal(f.sent[0][1], '向左移')
 
   const f2 = fixture()
@@ -133,4 +133,48 @@ test('auto sttProvider follows DSH default (omits providerId) and supports deeps
   f2.result.resolve({ text: '点确定' })
   await f2.v.submitAudioBuffer(f2.v.begin(), Buffer.from('wav'))
   assert.equal(f2.calls[0][0].providerId, 'deepseek-asr')
+})
+
+test('auto retries the identical WAV locally, skips cloud for ten minutes, then probes once', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100_000 })
+  const { v, speechController, settings, provider, sent } = fixture()
+  settings.sttProvider = 'auto'
+  const calls = []
+  speechController.transcribe = async req => {
+    calls.push(req)
+    if (req.providerId === 'deepseek-asr') throw Object.assign(new Error('Cloud recognition failed'), {
+      code: 'speech/transcription-failed', details: { code: 'service-unavailable' },
+    })
+    return { text: 'local transcript' }
+  }
+  const submit = () => v.submitAudioBuffer(v.begin(), Buffer.from([0, 1]), 'pcm')
+  await submit()
+  assert.equal(v.snapshot().stt.providerId, 'sensevoice-local')
+  assert.equal(v.snapshot().error, undefined)
+  t.mock.timers.tick(599999); await submit()
+  t.mock.timers.tick(1); await submit()
+  assert.deepEqual(calls.map(r => r.providerId), ['deepseek-asr', 'sensevoice-local', 'sensevoice-local', 'deepseek-asr', 'sensevoice-local'])
+  assert.equal(new Set(calls.map(r => r.audioBase64)).size, 1)
+  assert.equal(sent.length, 3)
+  provider.preparation.phase = 'unprepared'
+  settings.sttProvider = 'deepseek-asr'
+  await assert.rejects(submit(), /Cloud recognition/)
+  assert.equal(calls.at(-1).providerId, 'deepseek-asr')
+})
+
+test('invalid audio, unavailable local model and Stop do not start a second transcription', async () => {
+  for (const mode of ['validation', 'unavailable', 'stop']) {
+    const { v, speechController, settings, provider, sent } = fixture()
+    settings.sttProvider = 'auto'
+    const calls = [], gate = Promise.withResolvers()
+    speechController.transcribe = req => { calls.push(req); return gate.promise }
+    if (mode === 'unavailable') provider.preparation.phase = 'unprepared'
+    const utterance = v.submitAudioBuffer(v.begin(), Buffer.from('wave'))
+    if (mode === 'stop') v.stop()
+    gate.reject(new Error(mode === 'validation' ? 'invalid audio' : 'request failed: fetch failed ()'))
+    if (mode === 'stop') { await utterance; assert.equal(v.snapshot().state, 'idle') }
+    else await assert.rejects(utterance)
+    assert.deepEqual(calls.map(r => r.providerId), ['deepseek-asr'])
+    assert.equal(sent.length, 0)
+  }
 })

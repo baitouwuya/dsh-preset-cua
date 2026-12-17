@@ -23,8 +23,12 @@ struct TargetGuard {
             return Window(id: id, pid: pid, bounds: rect, layer: layer)
         }
     }
-    private static func owned(_ list: [Window], _ pid: pid_t) -> Set<CGWindowID> {
-        Set(list.filter { $0.pid == pid && $0.layer == 0 }.map(\.id))
+    private static func isInBoundsChrome(_ w: Window, pid: pid_t, parent: CGWindowID, parentBounds: CGRect) -> Bool {
+        w.id != parent && w.pid == pid && w.layer == 0 &&
+            parentBounds.contains(w.bounds) && w.bounds.width <= 120 && w.bounds.height <= 48
+    }
+    private static func owned(_ list: [Window], _ pid: pid_t, parent: CGWindowID, parentBounds: CGRect) -> Set<CGWindowID> {
+        Set(list.filter { $0.pid == pid && $0.layer == 0 && !isInBoundsChrome($0, pid: pid, parent: parent, parentBounds: parentBounds) }.map(\.id))
     }
     // NSRunningApplication.launchDate can be nil for a valid window owner.
     private static func startTime(_ pid: pid_t) -> UInt64? {
@@ -47,7 +51,7 @@ struct TargetGuard {
             throw Fault("WINDOW_LOST", "Visible window and owning process required")
         }
         self.windowId = windowId; self.pid = pid; self.launched = launched
-        generation = UUID().uuidString; bounds = win.bounds; windows = Self.owned(list, pid)
+        generation = UUID().uuidString; bounds = win.bounds; windows = Self.owned(list, pid, parent: windowId, parentBounds: win.bounds)
     }
 
     func check(frontmost: Bool, point: CGPoint? = nil) throws {
@@ -58,10 +62,13 @@ struct TargetGuard {
             throw Fault("WINDOW_LOST", "Window or owning process disappeared")
         }
         guard live.bounds == bounds else { throw Fault("WINDOW_CHANGED", "Window moved or resized; watch again") }
-        guard Self.owned(list, pid) == windows else { throw Fault("WINDOW_SET_CHANGED", "Application window set changed") }
+        guard Self.owned(list, pid, parent: windowId, parentBounds: bounds) == windows else { throw Fault("WINDOW_SET_CHANGED", "Application window set changed") }
         if frontmost {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                  list.first(where: { $0.layer == 0 })?.id == windowId else {
+                  let index = list.firstIndex(where: { $0.id == windowId }),
+                  !list[..<index].contains(where: { w in
+                      w.layer == 0 && !Self.isInBoundsChrome(w, pid: pid, parent: windowId, parentBounds: bounds)
+                  }) else {
                 throw Fault("FOCUS_LOST", "Target is not the front window")
             }
         }

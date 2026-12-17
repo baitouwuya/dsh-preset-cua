@@ -48,7 +48,7 @@ function host() {
 test('settings reject invalid types, ranges, provider changes and unknown fields before persistence', () => {
   assert.deepEqual(validateSettings({}), defaults)
   assert.equal(validateSettings({ pttHotkey: 'off' }).pttHotkey, 'off')
-  for (const patch of [{ enabled: 1 }, { micWarmMode: 'sometimes' }, { defaultEffort: 'medium' }, { sttProvider: 'invalid-asr' }, { floatingWidget: 1 },
+  for (const patch of [{ voiceApproval: 1 }, { enabled: 1 }, { micWarmMode: 'sometimes' }, { defaultEffort: 'medium' }, { sttProvider: 'invalid-asr' }, { floatingWidget: 1 },
     { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 }, { maxTurnsSinceCompact: 1 },
     { pttHotkey: 'x' }, { other: 1 }]) assert.throws(() => validateSettings(patch), TypeError)
 })
@@ -102,11 +102,12 @@ test('config editor saves the settings row, preserves pin, feeds actual model an
   const { request, services, entry } = host()
   const c = services.cuaCopilot
   await c.startOrFocusCua()
-  const settings = { micWarmMode: 'off', defaultEffort: 'off', maxRetainedImages: 3, keepRecentImages: 1 }
+  const settings = { voiceApproval: false, micWarmMode: 'off', defaultEffort: 'off', maxRetainedImages: 3, keepRecentImages: 1 }
   assert.equal((await request({ action: 'settings', settings })).code, 200)
   assert.equal((await request({ action: 'settings', settings: { keepRecentImages: 3 } })).code, 400)
   assert.equal(entry.options.config.keepRecentImages, 1)
   assert.equal(entry.options.config.micWarmMode, 'off')
+  assert.equal(entry.options.config.voiceApproval, false)
   assert.equal((await c.getStatus()).sessionId, 'A')
   let startup, selection, image, cut
   const message = { content: Array(3).fill({ type: 'image' }) }

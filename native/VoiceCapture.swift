@@ -30,8 +30,9 @@ final class VoicePCM: @unchecked Sendable {
             }
         }
     }
-    func begin() {
+    func begin(preRoll: Bool = true) {
         lock.withLock {
+            if !preRoll { prefixBytes = 0; recording = Data(); return }
             let start = (head - used + Self.historyBytes) % Self.historyBytes
             let first = min(used, Self.historyBytes - start)
             var prefix = Data(history[start..<(start + first)])
@@ -87,12 +88,12 @@ final class VoicePCM: @unchecked Sendable {
         if !wanted && press == nil { close() }
     }
 
-    func begin() {
+    func begin(preRoll: Bool = true) {
         guard press == nil else { return }
         holdID = UUID()
         let id = holdID
         press = ProcessInfo.processInfo.systemUptime
-        samples.begin()
+        samples.begin(preRoll: preRoll)
         let clock = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let press = self.press else { return }

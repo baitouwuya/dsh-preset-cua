@@ -17,6 +17,10 @@ import IOKit.hidsystem
         }
     }
     private var state = "idle", transcript = "", problem = ""
+    private var approval: VoiceApproval?
+    private var voiceApproval = true
+    private var feedback: String?
+    private var feedbackTimer: Timer?
     private var hideTimer: Timer?
     private var wasActive = false
     private lazy var panel = VoicePanel(press: { [weak self] in self?.begin("button") },
@@ -70,6 +74,8 @@ import IOKit.hidsystem
                 return send(["type": "error", "code": "protocol_error", "message": "Invalid micWarmMode"])
             }
             warmMode = mode
+            voiceApproval = msg["voiceApproval"] as? Bool ?? true
+            if approval != nil && !voiceApproval { cancel("settings") }
             let next = enabled ? msg["pttHotkey"] as? String ?? "off" : "off"
             if next != hotkey || !enabled {
                 cancel("settings")
@@ -79,6 +85,26 @@ import IOKit.hidsystem
             refreshWarmth()
             render(immediateHide: true)
             send(["type": "settings_applied", "micWarmMode": warmMode])
+        case "approval":
+            let next: VoiceApproval?
+            if msg["approval"] is NSNull { next = nil }
+            else if let obj = msg["approval"] as? [String: Any],
+                    let data = try? JSONSerialization.data(withJSONObject: obj),
+                    let card = try? JSONDecoder().decode(VoiceApproval.self, from: data), !card.options.isEmpty {
+                next = card
+            } else { return send(["type": "error", "code": "protocol_error", "message": "Invalid approval"]) }
+            if approval != next { feedbackTimer?.invalidate(); feedback = nil }
+            approval = next
+            render()
+        case "approval_feedback":
+            if let id = msg["requestId"] as? String, id != approval?.id { return }
+            if msg["requestId"] == nil && approval != nil { return }
+            feedback = msg["message"] as? String
+            feedbackTimer?.invalidate()
+            feedbackTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.feedback = nil; self?.render(immediateHide: true) }
+            }
+            render()
         case "status":
             let prevState = state
             let prevTranscript = transcript
@@ -106,7 +132,11 @@ import IOKit.hidsystem
         let key = ["right_option": "右 ⌥", "option+space": "⌥ Space", "f5": "F5"][hotkey] ?? "光球"
         let hint = !problem.isEmpty ? problem : transcript.isEmpty ? "按住 \(key) 说话" : transcript
         let effective = source == nil ? state : "listening"
-        panel.update(state: effective, hint: hint)
+        panel.approval(approval, hint: feedback ?? (voiceApproval ? "点击按钮，或按住 " + key + " 说「允许 / 拒绝」" : "请选择授权范围")) { [weak self] id, option in
+            guard self?.approval?.id == id else { return }
+            self?.send(["type": "approval_action", "requestId": id, "optionId": option])
+        }
+        panel.update(state: effective, hint: approval == nil ? feedback ?? hint : hint)
         hideTimer?.invalidate()
         hideTimer = nil
         guard enabled else {
@@ -114,7 +144,7 @@ import IOKit.hidsystem
             panel.show(false)
             return
         }
-        if isActive(effective) {
+        if approval != nil || feedback != nil || isActive(effective) {
             wasActive = true
             panel.show(true)
             return
@@ -160,10 +190,13 @@ import IOKit.hidsystem
 
     private func begin(_ from: String) {
         guard enabled, source == nil, !["listening", "transcribing"].contains(state) else { return }
+        if approval != nil && !voiceApproval { return }
         source = from
         problem = ""
-        send(["type": "ptt_start", "source": from])
-        capture.begin()
+        var event = ["type": "ptt_start", "source": from]
+        event["requestId"] = approval?.id
+        send(event)
+        capture.begin(preRoll: approval == nil)
         if source != nil { refreshWarmth() }
         render()
     }
@@ -229,7 +262,7 @@ import IOKit.hidsystem
     }
 
     private func key(_ event: NSEvent) {
-        if let cg = event.cgEvent, cg.getIntegerValueField(.eventSourceUnixProcessID) != 0 { return }
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0 else { return }
         let code = event.keyCode, flags = event.modifierFlags
         if event.type == .keyDown && code == 53 && !event.isARepeat {
             if source != nil { cancel("escape") }

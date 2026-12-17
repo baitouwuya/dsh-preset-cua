@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createVoice } from '../lib/copilot-voice.js'
 
-function fixture() {
+function fixture(approvals) {
   const settings = { enabled: true, autoSendVoice: true, sttProvider: 'sensevoice-local' }
   const agent = { status: 'idle' }, listeners = {}, calls = [], sent = []
   const provider = { id: 'sensevoice-local', preparation: { phase: 'standby' } }
@@ -17,7 +17,7 @@ function fixture() {
     send: (...args) => { sent.push(args); agent.status = 'running' },
     stop: () => { agent.status = 'idle' },
   }
-  const v = createVoice({ speechController, on: (k, fn) => { listeners[k] = fn } }, sessions, () => settings)
+  const v = createVoice({ speechController, on: (k, fn) => { listeners[k] = fn } }, sessions, () => settings, approvals)
   return { v, agent, settings, provider, speechController, sessions, listeners, calls, sent, result }
 }
 
@@ -177,4 +177,37 @@ test('invalid audio, unavailable local model and Stop do not start a second tran
     assert.deepEqual(calls.map(r => r.providerId), ['deepseek-asr'])
     assert.equal(sent.length, 0)
   }
+})
+
+test('approval PTT is consumed before chat/review; displayed id, native capture and enabled setting are required', async () => {
+  let current = { id: 'request-A', revision: 1 }
+  const attempts = []
+  const f = fixture({ snapshot: () => ({ ...current }), current: () => current, speak(binding, text) {
+    attempts.push({ binding, text })
+  } })
+  f.settings.voiceApproval = true
+  assert.throws(() => f.v.begin(), /悬浮/)
+  assert.throws(() => f.v.begin('stale'), /悬浮/)
+  f.settings.voiceApproval = false
+  assert.throws(() => f.v.begin(current.id), /悬浮/)
+  f.settings.voiceApproval = true
+  const id = f.v.begin(current.id)
+  await assert.rejects(f.v.submitAudioBuffer(id, Buffer.alloc(44), 'wav'), /native PTT/)
+  const job = f.v.submitAudioBuffer(id, [0, 0], 'pcm')
+  current = { id: 'request-B', revision: 2 }
+  f.result.resolve({ text: '等等我看看再决定' }); await job
+  assert.deepEqual(attempts, [{ binding: { id: 'request-A', revision: 1 }, text: '等等我看看再决定' }])
+  assert.equal(f.sent.length, 0)
+  assert.equal(f.v.snapshot().awaitingSend, false)
+  assert.equal(f.v.snapshot().lastTranscript, undefined)
+})
+
+test('ordinary dictation never steers or approves across a permission appearing during ASR', async () => {
+  let binding = { revision: 0 }
+  const f = fixture({ snapshot: () => binding, speak: () => assert.fail('unbound decision') })
+  const job = f.v.submitAudioBuffer(f.v.begin(), [0, 0], 'pcm')
+  binding = { id: 'new', revision: 1 }
+  f.result.resolve({ text: 'allow' }); await job
+  assert.equal(f.sent.length, 0)
+  assert.equal(f.v.snapshot().awaitingSend, false)
 })

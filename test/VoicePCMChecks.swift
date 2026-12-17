@@ -18,6 +18,9 @@ import Foundation
         store.begin()
         precondition(!store.acceptsRelease(held: 0.5))
         precondition(store.finish() == bytes.suffix(12800))
+        store.begin(preRoll: false)
+        store.append(Data([4, 4]), level: 0)
+        precondition(store.finish() == Data([4, 4])) // approvals exclude audio from before the gesture
         store.discard()
         store.begin()
         precondition(store.finish().isEmpty)

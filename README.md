@@ -14,6 +14,22 @@ Native PTT supports smart microphone warm-up (active work plus 30 seconds), alwa
 
 The bundle uses only DSH's public Cordis services and does not import DSH packages. It never replays desktop input automatically.
 
+## Floating approvals (Desktop 0.3.0-rc.3)
+
+The capsule opens for the focused CUA session's pending decision, or the oldest pending live CUA decision if no CUA session is focused. Its buttons use the exact choices in the request. The sidebar shows the request; it does not expose a second grant endpoint. The original Desktop card remains usable.
+
+| Host producer | Decision returned to DSH |
+| --- | --- |
+| `ApplicationAccess` → `userQuestions.ask` / `user-questions/request`, approval intent `cua-app-access` | `{answers:[{id,selected:[label]}]}`: **Allow for this session** or **Deny**; **Always allow** and **Always deny** only when the provider offers saved decisions. |
+| `SystemInputControl` → the same waterfall, `cua-system-input` | Same answer shape; **Allow for this session** or **Deny**. No permanent grant. |
+| `approval.request` → `approval/request` (including sandbox escalation) | **allowed-once** or **rejected**. A session policy of `never` rejects before this waterfall; there is no card to override. |
+
+The Host delegates the original waterfall unchanged. It consumes the rc.3 Gateway’s `$events` deliveries (including replay of pending events) and submits `$events/result` using the **same** Connection-owned in-process UI peer, stream client ID and event ID. The Gateway cancels sibling cards and ignores late replies. `getPendingRemoteEvents()` lists only event kind and agent ID, **not** an answer token. No grant store is read or modified. A blocking question's timeout may be held in Desktop; the widget obeys the gateway cancellation rather than guessing an expiry time.
+
+With **语音授权** enabled, hold the hotkey/orb **after** the card appears. “允许” chooses the ordinary displayed allow; “始终允许” chooses persistent allow **only if offered**, otherwise ordinary allow. “本次会话允许” never widens a session decision to a permanent one. “不要允许” / “don't approve” select ordinary deny; **Always deny** is click-only. Questions and other dictation during the card are not chat messages. Decisions are bound to the card at press time; pre-press audio and sidebar WAV uploads cannot grant access. The native controls reject events with a nonzero source PID. Voice recognition is not speaker identification; for sensitive decisions use the buttons to select the exact scope.
+
+**Boundaries:** the first-use “Got it” notice and ordinary `ask_user_question` calls are not permissions. Plan review and dynamic Cordis client-package activation are separate workflows; their tools are not in this preset's tool roster. macOS Accessibility, Screen Recording and microphone permissions remain OS-owned. A request privately consumed by another host answerer before Gateway forwarding is not an answerable widget delivery. The widget neither impersonates an MCP answerer nor turns a command, transcript or audit-log entry into a grant.
+
 ## Verified contract limits
 
 - DSH has no preset config field for a default model, so a preset-scoped `agent/created` listener is needed. The hook does not infer whether an explicit choice was made if an external caller wraps its options in getters that hide whether they were provided; the public AgentOptions contract carries values, not their provenance. The shipped Desktop controller uses live getters for global defaults, while ordinary fixed `agentOptions` fields remain detectable. A later UI/MCP `selectModel` operation appends its own selection and takes precedence.

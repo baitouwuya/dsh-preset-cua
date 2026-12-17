@@ -32,6 +32,9 @@ function fixture(t, { stubborn, overrides, ...options } = {}) {
   ctx.logger = { warn: detail => warnings.push(detail) }
   ctx.cuaCopilot = {
     settings: () => defaults, liveStatus: () => ({ state: 'idle' }),
+    currentApproval: () => null,
+    beginWidgetCapture(requestId) { if (requestId) calls.push(['bound', requestId]); return this.setHelperState('listening') },
+    answerApproval(...ids) { calls.push(['approval', ...ids]) },
     setHelperState(state, capture, error) {
       calls.push([state, capture, error])
       if (state === 'listening') return ++id
@@ -59,19 +62,19 @@ function fixture(t, { stubborn, overrides, ...options } = {}) {
 
 test('native NDJSON handles split/coalesced frames, submits PCM once and forwards status, settings and focus', async t => {
   const { ctx, children: [p], calls } = fixture(t)
-  await until(() => p.messages.length === 2)
-  assert.deepEqual(p.messages, [{ type: 'settings', enabled: true, floatingWidget: true, pttHotkey: 'right_option', micWarmMode: 'smart' },
-    { type: 'status', state: 'idle' }])
+  await until(() => p.messages.length === 3)
+  assert.deepEqual(p.messages, [{ type: 'settings', enabled: true, floatingWidget: true, pttHotkey: 'right_option', micWarmMode: 'smart', voiceApproval: true },
+    { type: 'status', state: 'idle' }, { type: 'approval', approval: null }])
   p.send(start.slice(0, 7))
   p.send(start.slice(7) + audio + audio + frame('focus_cua'))
   await until(() => calls.length >= 3)
   assert.deepEqual(calls, [['listening', undefined, undefined], ['submit', 1, Buffer.from([1, 2, 3, 4]), 'pcm'], ['focus']])
   ctx.emit('cua-copilot/status', { state: 'steering', lastTranscript: '改为\n暂停' })
   ctx.emit('cua-copilot/settings', { ...defaults, pttHotkey: 'off', micWarmMode: 'always' })
-  await until(() => p.messages.length === 5)
-  assert.deepEqual(p.messages[3], { type: 'status', state: 'steering', lastTranscript: '改为\n暂停' })
-  assert.equal(p.messages[4].pttHotkey, 'off')
-  assert.equal(p.messages[4].micWarmMode, 'always')
+  await until(() => p.messages.length === 6)
+  assert.deepEqual(p.messages[4], { type: 'status', state: 'steering', lastTranscript: '改为\n暂停' })
+  assert.equal(p.messages[5].pttHotkey, 'off')
+  assert.equal(p.messages[5].micWarmMode, 'always')
 })
 
 test('Escape discards only its capture; widget Stop and Host Stop invalidate late PCM', async t => {
@@ -132,7 +135,7 @@ test('visibility tears down capture, re-enable spawns one new helper, dispose qu
   ctx.emit('cua-copilot/settings', { ...defaults, enabled: false })
   assert.equal(children.length, 1)
   ctx.emit('cua-copilot/settings', defaults)
-  await until(() => children[1].messages.length === 2)
+  await until(() => children[1].messages.length === 3)
   dispose()
   await children[1].done
   assert.deepEqual(warnings, [])
@@ -158,7 +161,7 @@ test('unexpected exits back off exponentially and disabling cancels scheduled re
 
 test('unresponsive helper is terminated after graceful quit', async t => {
   const { children: [p], dispose } = fixture(t, { stubborn: true })
-  await until(() => p.messages.length === 2)
+  await until(() => p.messages.length === 3)
   dispose()
   assert.equal((await p.done).signal, 'SIGTERM')
   assert.equal(p.messages.at(-1).type, 'quit')
@@ -170,4 +173,19 @@ test('non-macOS and missing binaries log a warning without spawning', t => {
     assert.equal(children.length, 0)
     assert.match(warnings[0], expected)
   }
+})
+
+test('helper replays current card, forwards bound physical decisions, feedback and external clear', async t => {
+  const card = { id: 'real', title: 'System input' }
+  const { ctx, children: [p], calls } = fixture(t, { overrides: { currentApproval: () => card } })
+  await until(() => p.messages.at(-1)?.approval?.id === card.id)
+  p.send(frame('ptt_start', { requestId: card.id }) + frame('approval_action', { requestId: card.id, optionId: 'deny' }))
+  await until(() => calls.at(-1)?.[0] === 'approval')
+  assert.deepEqual(calls[0], ['bound', 'real'])
+  assert.deepEqual(calls.at(-1), ['approval', 'real', 'deny'])
+  ctx.emit('cua-copilot/approval', null)
+  ctx.emit('cua-copilot/approval-feedback', { message: '已语音拒绝' })
+  ctx.emit('cua-copilot/settings', { ...defaults, voiceApproval: false })
+  await until(() => p.messages.at(-1)?.voiceApproval === false)
+  assert.deepEqual(p.messages.slice(-3, -1), [{ type: 'approval', approval: null }, { type: 'approval_feedback', message: '已语音拒绝' }])
 })

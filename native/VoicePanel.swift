@@ -6,8 +6,8 @@ private class PressTarget: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { down() }
-    override func mouseUp(with event: NSEvent) { up() }
+    override func mouseDown(with event: NSEvent) { if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0 { down() } }
+    override func mouseUp(with event: NSEvent) { if event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0 { up() } }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
@@ -68,6 +68,9 @@ private final class CapsuleLabel: NSTextField {
     private let titleLine = CapsuleLabel(labelWithString: "")
     private let hintLine = CapsuleLabel(labelWithString: "")
     private let stop = PressTarget(frame: NSRect(x: 201, y: 16, width: 32, height: 32))
+    private let strip = NSView(frame: NSRect(x: 0, y: 0, width: 276, height: 64))
+    private var approvalView: VoiceApprovalCard?
+    private var displayed: VoiceApproval?
     private var animation: Timer?
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -95,17 +98,18 @@ private final class CapsuleLabel: NSTextField {
         glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
         glass.layer?.borderWidth = 1
         contentView = glass
+        glass.addSubview(strip)
         orb.down = press
         orb.up = release
         orb.toolTip = "长按说话 · Hold to talk"
-        glass.addSubview(orb)
+        strip.addSubview(orb)
         for (line, y, size, weight) in [(titleLine, 33, 12.0, NSFont.Weight.semibold), (hintLine, 13, 11.0, .regular)] {
             line.frame = NSRect(x: 62, y: y, width: 136, height: 18)
             line.font = .systemFont(ofSize: size, weight: weight)
             line.textColor = line === titleLine ? .white : NSColor.white.withAlphaComponent(0.7)
             line.lineBreakMode = .byTruncatingTail
             line.maximumNumberOfLines = 1
-            glass.addSubview(line)
+            strip.addSubview(line)
         }
         let cua = PressTarget(frame: NSRect(x: 234, y: 16, width: 34, height: 32))
         for (button, symbol, hint, color) in [(stop, "stop.circle.fill", "停止 · Stop", NSColor.systemRed),
@@ -116,7 +120,7 @@ private final class CapsuleLabel: NSTextField {
             icon.contentTintColor = color
             button.toolTip = hint
             button.addSubview(icon)
-            glass.addSubview(button)
+            strip.addSubview(button)
         }
         stop.down = cancel
         cua.down = focus
@@ -144,6 +148,25 @@ private final class CapsuleLabel: NSTextField {
             animation = timer
             RunLoop.main.add(timer, forMode: .common)
         }
+    }
+
+    func approval(_ card: VoiceApproval?, hint: String, choose: @escaping (String, String) -> Void) {
+        if card != displayed, let glass = contentView {
+            displayed = card
+            approvalView?.removeFromSuperview()
+            approvalView = card.map { VoiceApprovalCard($0, choose: choose) }
+            let extra = approvalView?.frame.height ?? 0
+            let width: CGFloat = card == nil ? 276 : 360
+            let size = NSSize(width: width, height: 64 + extra)
+            let screen = (self.screen ?? NSScreen.main)!.visibleFrame
+            let x = max(screen.minX, min(frame.midX - width / 2, screen.maxX - width))
+            let y = max(screen.minY, min(frame.minY, screen.maxY - size.height))
+            glass.layer?.cornerRadius = card == nil ? 32 : 19
+            strip.setFrameOrigin(NSPoint(x: (width - 276) / 2, y: extra))
+            if let view = approvalView { glass.addSubview(view) }
+            setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true, animate: isVisible)
+        }
+        approvalView?.setHint(hint)
     }
 
     func meter(_ value: CGFloat) { orb.rms = value }

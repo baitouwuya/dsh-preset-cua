@@ -36,7 +36,7 @@
               prefix: >-
                 Operate the requested app with the pre-bound cua in cua_run_code. Retain app/window objects.
                 Optional fast helpers (import once in cua_run_code):
-                `const kit = await import('/Users/baitouwuya/dsh-preset-cua/lib/kit.js')`
+                `const kit = await import('@local/dsh-preset-cua/kit')`
                 (`kit.open`, `kit.batchInvoke`, `kit.batchClick`, `kit.waitWindow`, `kit.findAx`).
                 Start in one call: cua.getApp(selector), app.getWindows(), app.getWindow(id), then
                 win.getAccessibilityTree({ details: true }) and win.getScreenshot() for visual grounding.

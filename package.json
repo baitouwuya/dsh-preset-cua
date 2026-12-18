@@ -3,8 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A minimal DSH Agent Preset for focused desktop automation, with batched screenshot offload.",
+  "description": "High-speed macOS Computer Use co-pilot preset for DeepSeek Harness (DSH): resident cerebellum guarded plans, native Swift tools, floating voice & approval widget with hardware AEC, local MLX Qwen3-ASR + custom OpenAI STT, and KV-cache-friendly context management.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/baitouwuya/dsh-preset-cua.git"
+  },
+  "homepage": "https://github.com/baitouwuya/dsh-preset-cua#readme",
+  "bugs": {
+    "url": "https://github.com/baitouwuya/dsh-preset-cua/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "computer-use",
+    "cua",
+    "macos",
+    "voice-copilot",
+    "mlx",
+    "qwen3-asr"
+  ],
   "meta": {
     "title": "Computer Use Preset",
     "description": "A focused desktop automation mode with background first interaction, accessibility inspection, and batched input."

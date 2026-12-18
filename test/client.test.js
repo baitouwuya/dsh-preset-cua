@@ -11,9 +11,9 @@ const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf
 // Run the actual browser artifact with one mounted component and DSH's loader/slot boundaries.
 function desktop() {
   const slots = {}, effects = [], calls = [], opened = [], hooks = [], events = {}, mounted = []
-  const status = { settings: defaults, stt: { ready: true, phase: 'standby', maxDurationSeconds: 120 },
+  const status = { settings: defaults,
     sessionId: 'desk', state: 'idle', context: { tokens: 345, retainedImages: 2, turnsSinceCompact: 4, compactionsCount: 1, cacheHitPct: 90 } }
-  let plugin, cursor, selection = 'desk', active = 'zh', subscriber, stopped = 0, style
+  let plugin, cursor, selection = 'desk', active = 'zh', subscriber, style
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     useState(initial) {
@@ -24,30 +24,18 @@ function desktop() {
     useEffect(fn) { const i = cursor++; if (!hooks[i]) { hooks[i] = true; mounted.push(fn()) } },
     useRef(initial) { return hooks[cursor++] ??= { current: initial } },
   }
-  const microphone = { getTracks: () => [{ stop() { stopped++ } }] }
   const sandbox = {
     window: { __ModuleLoader__: { load: entry => { assert.equal(entry.id, pkg.name); plugin = entry.factory(id => {
       assert.equal(id, 'react'); return react
-    }) } }, addEventListener: (k, fn) => { events[k] = fn }, removeEventListener: k => { delete events[k] } },
+    }) } } },
     document: { createElement: () => ({ remove() { style = undefined } }), head: { appendChild: s => { style = s } } },
     setInterval: fn => { events.poll = fn }, clearInterval: () => { delete events.poll },
-    setTimeout: fn => { events.limit = fn }, clearTimeout: () => { delete events.limit },
-    navigator: { mediaDevices: { getUserMedia: async () => microphone } }, Blob, console,
-    MediaRecorder: class {
-      start() { this.state = 'recording' }
-      stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob(['mock']) }); this.onstop() }
-    },
-    OfflineAudioContext: class {
-      async decodeAudioData() { return { length: 3 } }
-      createBufferSource() { return { connect() {}, start() {} } }
-      async startRendering() { return { getChannelData: () => [-1, 0, 1] } }
-    },
+    console,
     async fetch(path, opts) {
       assert.equal(path, '/cua-copilot')
-      const body = opts.headers?.['content-type'] === 'audio/wav' ? { action: 'audio', bytes: Buffer.from(opts.body), headers: opts.headers }
-        : opts.body && JSON.parse(opts.body)
+      const body = opts.body && JSON.parse(opts.body)
       if (body) calls.push(body)
-      return { ok: true, json: async () => body ? { sessionId: 'launch', captureId: 'record', compacted: true } : status }
+      return { ok: true, json: async () => body ? { sessionId: 'launch', compacted: true } : status }
     },
   }
   vm.runInNewContext(source, sandbox)
@@ -69,7 +57,7 @@ function desktop() {
     return { all, text: all.flatMap(el => el.children.filter(x => typeof x === 'string')).join(' '),
       button: text => all.find(el => el.type === 'button' && el.children.includes(text)).props }
   }
-  return { slots, events, calls, opened, status, render, sandbox, microphone, stopped: () => stopped, style: () => style,
+  return { slots, events, calls, opened, status, render, style: () => style,
     select: id => { selection = id; subscriber() }, english: () => { active = 'en' },
     dispose() { for (const fn of [...effects, ...mounted].reverse()) fn() } }
 }
@@ -92,48 +80,14 @@ test('renders telemetry, controls, configuration edits and actual GUI navigation
   assert.match(view.text, /就绪/); assert.match(view.text, /345/); assert.match(view.text, /90%/)
   const controls = view.all.filter(x => x.props.name)
   assert.deepEqual(controls.map(c => c.props.name).sort(), Object.keys(defaults).sort())
-  assert.match(view.text, /麦克风预热/)
-  assert.match(view.text, /语音授权/)
-  f.status.approval = { title: 'App access', target: 'Freeform', detail: 'Session only' }
-  assert.match(f.render().text, /需要授权.*Freeform.*Session only/)
-  controls.find(x => x.props.name === 'voiceApproval').props.onChange({ target: { checked: false } })
-  controls.find(x => x.props.name === 'micWarmMode').props.onChange({ target: { value: 'always' } })
   controls.find(x => x.props.name === 'compactTokenThreshold').props.onChange({ target: { value: '52000' } })
   f.render().all.find(x => x.type === 'form').props.onSubmit({ preventDefault() {} }); await tick()
-  assert.deepEqual(f.calls.at(-1), { action: 'settings', settings: { compactTokenThreshold: 52000, micWarmMode: 'always', voiceApproval: false } })
+  assert.deepEqual(f.calls.at(-1), { action: 'settings', settings: { compactTokenThreshold: 52000 } })
   await view.button('打开操控会话').onClick(); await view.button('desk').onClick()
   assert.deepEqual(f.opened, ['launch', 'desk'])
   await view.button('立即压缩').onClick(); assert.equal(f.calls.at(-1).action, 'compact')
-  f.status.state = 'steering'; f.status.awaitingSend = true
-  assert.match(f.render().text, /纠偏中/); await f.render().button('发送').onClick()
-  assert.equal(f.calls.at(-1).action, 'send'); f.dispose()
-})
-
-test('Space and pointer holds emit one canonical WAV each; Stop cancels capture and releases mic', async () => {
-  const f = desktop(); f.render(); await tick()
-  const ptt = f.render().button('按住说话')
-  const key = { code: 'Space', preventDefault() {} }
-  ptt.onKeyDown(key); ptt.onKeyDown({ ...key, repeat: true }); await tick(); ptt.onKeyUp(key); await tick()
-  const upload = f.calls.at(-1)
-  assert.equal(upload.headers['x-cua-capture'], 'record')
-  assert.equal(upload.bytes.toString('ascii', 0, 4), 'RIFF'); assert.equal(upload.bytes.readUInt32LE(24), 16000)
-  assert.equal(upload.bytes.readInt16LE(44), -32768); assert.equal(upload.bytes.readInt16LE(48), 32767)
-  const pointer = { button: 0, isPrimary: true, currentTarget: { setPointerCapture() {} } }
-  ptt.onPointerDown(pointer); await tick(); ptt.onPointerUp(); await tick()
-  ptt.onPointerDown(pointer); await tick(); await f.render().button('立即停止').onClick(); ptt.onPointerUp()
-  assert.equal(f.calls.filter(c => c.action === 'audio').length, 2)
-  assert.equal(f.calls.at(-1).action, 'stop'); assert.equal(f.stopped(), 3)
-  f.dispose(); assert.deepEqual(f.events, {})
-})
-
-test('releasing while permission is pending and unmounting a hold discard late input', async () => {
-  const f = desktop(); f.render(); await tick()
-  const gate = Promise.withResolvers()
-  f.sandbox.navigator.mediaDevices.getUserMedia = () => gate.promise
-  const ptt = f.render().button('按住说话')
-  ptt.onKeyDown({ code: 'Space', preventDefault() {} }); await tick(); ptt.onPointerUp()
-  gate.resolve(f.microphone); await tick(); assert.equal(f.stopped(), 1)
-  ptt.onKeyDown({ code: 'Space', preventDefault() {} }); await tick(); f.dispose(); await tick()
-  assert.equal(f.stopped(), 2); assert.equal(f.calls.filter(c => c.action === 'discard').length, 2)
-  assert.equal(f.calls.some(c => c.action === 'audio'), false)
+  await view.button('新建会话').onClick(); assert.equal(f.calls.at(-1).fresh, true)
+  f.status.state = 'executing'
+  assert.match(f.render().text, /执行中/); await f.render().button('立即停止').onClick()
+  assert.equal(f.calls.at(-1).action, 'stop'); f.dispose()
 })

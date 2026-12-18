@@ -11,8 +11,6 @@
         keepRecentImages: 2
     - id: cua-copilot
       name: '@local/dsh-preset-cua/copilot'
-    - id: cua-voice-helper
-      name: '@local/dsh-preset-cua/voice-helper'
     - id: cua-preset-model
       name: '@local/dsh-preset-cua/model'
       config:

@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { apply as applyTools } from '../lib/index.js'
+import { inject as coordinatorServices } from '../lib/copilot.js'
+import { defaults } from '../lib/copilot-settings.js'
 import { apply as applyRules } from '../lib/rules.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,6 +20,14 @@ test('bundle exports ESM entry points with no runtime dependencies', () => {
   assert.equal(pkg.exports['./rules'], './lib/rules.js')
   assert.equal(pkg.exports['./model'], './lib/model.js')
   assert.equal(pkg.exports['./image-offload'], './lib/image-offload.js')
+})
+
+test('coordinator uses only control services and the six desktop settings', () => {
+  assert.deepEqual(coordinatorServices, ['agents', 'agentPresets', 'sessionController', 'tokenMeter', 'configEditor', 'webServer'])
+  assert.deepEqual(Object.keys(defaults), ['enabled', 'defaultEffort', 'maxRetainedImages', 'keepRecentImages',
+    'compactTokenThreshold', 'maxTurnsSinceCompact'])
+  assert.deepEqual([...patch.matchAll(/^    - id: (.+)$/gm)].map(m => m[1]), ['cua-preset-tools', 'cua-plan-engine',
+    'cua-copilot-settings', 'cua-copilot', 'cua-preset-model', 'cua-preset-image-offload', 'preset-cua'])
 })
 
 test('patch inserts the custom preset with literal bilingual roster copy and required plugins', () => {

@@ -27,7 +27,7 @@ private struct Request: Decodable {
     }
 }
 
-@main @MainActor final class CerebellumMain: NSObject, NSApplicationDelegate {
+@main @MainActor final class CerebellumMain {
     private var watch: FrameStore?, job: Task<Void, Never>?, idle: Task<Void, Never>?
     private var request: Request?, failure: Fault?, plan: GuardedPlan?
     private var quitting = false
@@ -39,10 +39,11 @@ private struct Request: Decodable {
         _ = CGMainDisplayID()
         let app = NSApplication.shared, owner = CerebellumMain()
         app.setActivationPolicy(.prohibited)
-        app.delegate = owner
+        // Start IPC on the first main-loop turn, independently of GUI launch notifications.
+        DispatchQueue.main.async { owner.start() }
         withExtendedLifetime(owner) { app.run() }
     }
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    private func start() {
         signal(SIGPIPE, SIG_IGN)
         signal(SIGTERM, SIG_IGN)
         termination.setEventHandler { [weak self] in self?.quit() }

@@ -136,8 +136,9 @@ private final class CapsuleLabel: NSTextField {
         if !isVisible {
             alphaValue = 0
             orderFrontRegardless()
+            displayIfNeeded()
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.14
+                ctx.duration = 0.05
                 animator().alphaValue = 1
             }
         }

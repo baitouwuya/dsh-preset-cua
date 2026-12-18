@@ -60,7 +60,10 @@ final class VoicePCM: @unchecked Sendable {
 }
 
 @MainActor final class VoiceCapture {
+    private static let audioQueue = DispatchQueue(label: "cua.voice.audio", qos: .userInteractive)
     private var engine: AVAudioEngine?
+    private var opening = false
+    private var engineEpoch: UInt64 = 0
     private var observer: NSObjectProtocol?
     private var samples = VoicePCM()
     private var press: TimeInterval?
@@ -119,58 +122,83 @@ final class VoicePCM: @unchecked Sendable {
     }
 
     private func open() {
-        guard engine == nil else { return }
-        let audio = AVAudioEngine(), input = audio.inputNode
-        // Enable macOS hardware Acoustic Echo Cancellation (VoiceProcessingIO) so speaker playback
-        // (videos, music, meetings) is subtracted from microphone capture before ASR.
-        do {
-            try input.setVoiceProcessingEnabled(true)
-            input.isVoiceProcessingBypassed = false
-            input.isVoiceProcessingAGCEnabled = true
-            if #available(macOS 14.0, *) {
-                input.voiceProcessingOtherAudioDuckingConfiguration = .init(
-                    enableAdvancedDucking: false,
-                    duckingLevel: .min
-                )
+        guard engine == nil, !opening else { return }
+        opening = true
+        let epoch = engineEpoch
+        let sink = samples
+        // VoiceProcessingIO / AVAudioEngine startup blocks CoreAudio for ~250-600ms;
+        // run it off @MainActor so the floating capsule appears on the very first frame.
+        Self.audioQueue.async { [weak self] in
+            let audio = AVAudioEngine(), input = audio.inputNode
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                input.isVoiceProcessingBypassed = false
+                input.isVoiceProcessingAGCEnabled = true
+                if #available(macOS 14.0, *) {
+                    input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+                        enableAdvancedDucking: false,
+                        duckingLevel: .min
+                    )
+                }
+            } catch {
+                // Fall back cleanly if an external/virtual audio device does not support VoiceProcessingIO.
             }
-        } catch {
-            // Fall back cleanly if an external/virtual audio device does not support VoiceProcessingIO.
-        }
-        let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0,
-              let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: format, to: mono) else {
-            return onError("input_error", "No usable microphone")
-        }
-        // VoiceProcessingIO on Apple Silicon exposes a multi-channel bus (e.g. 9 ch) where
-        // channel 0 is the hardware AEC-processed voice signal; isolate channel 0 cleanly.
-        if format.channelCount > 1 { converter.channelMap = [0] }
-        do {
-            let sink = samples
-            try input.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] block, _ in
-                do { try Self.convert(AVAudioPCMBuffer(copying: block), converter, sink) }
-                catch {
-                    DispatchQueue.main.async {
-                        guard let self, self.samples === sink else { return }
-                        self.close()
-                        self.onError("conversion_error", error.localizedDescription)
+            let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0,
+                  let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+                  let converter = AVAudioConverter(from: format, to: mono) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.engineEpoch == epoch else { return }
+                    self.opening = false
+                    self.onError("input_error", "No usable microphone")
+                }
+                return
+            }
+            // VoiceProcessingIO on Apple Silicon exposes a multi-channel bus (e.g. 9 ch) where
+            // channel 0 is the hardware AEC-processed voice signal; isolate channel 0 cleanly.
+            if format.channelCount > 1 { converter.channelMap = [0] }
+            do {
+                try input.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] block, _ in
+                    do { try Self.convert(AVAudioPCMBuffer(copying: block), converter, sink) }
+                    catch {
+                        DispatchQueue.main.async {
+                            guard let self, self.samples === sink else { return }
+                            self.close()
+                            self.onError("conversion_error", error.localizedDescription)
+                        }
                     }
                 }
-            }
-            engine = audio
-            try audio.start()
-            observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audio, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.samples === sink else { return }
-                    let held = self.press != nil
+                try audio.start()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.engineEpoch == epoch else {
+                        Self.audioQueue.async {
+                            audio.stop()
+                            audio.inputNode.removeTap(onBus: 0)
+                        }
+                        return
+                    }
+                    self.opening = false
+                    self.engine = audio
+                    self.observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: audio, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self, self.samples === sink else { return }
+                            let held = self.press != nil
+                            self.close()
+                            if held { self.onError("input_changed", "Microphone changed during capture") }
+                            if self.keepWarm && Self.micStatus == "authorized" { self.open() }
+                        }
+                    }
+                }
+            } catch {
+                audio.stop()
+                audio.inputNode.removeTap(onBus: 0)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.engineEpoch == epoch else { return }
+                    self.opening = false
                     self.close()
-                    if held { self.onError("input_changed", "Microphone changed during capture") }
-                    if self.keepWarm && Self.micStatus == "authorized" { self.open() }
+                    self.onError("capture_error", error.localizedDescription)
                 }
             }
-        } catch {
-            close()
-            onError("capture_error", error.localizedDescription)
         }
     }
 
@@ -220,11 +248,15 @@ final class VoicePCM: @unchecked Sendable {
         endHold()
     }
     private func close() {
+        engineEpoch &+= 1
+        opening = false
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
-        if let engine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
+        if let old = engine {
             self.engine = nil
+            Self.audioQueue.async {
+                old.stop()
+                old.inputNode.removeTap(onBus: 0)
+            }
         }
         samples = VoicePCM()
     }

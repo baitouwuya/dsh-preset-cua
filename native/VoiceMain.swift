@@ -193,12 +193,13 @@ import IOKit.hidsystem
         if approval != nil && !voiceApproval { return }
         source = from
         problem = ""
+        // Render the floating capsule immediately before IPC/CoreAudio work so wake-up feels instant.
+        render()
         var event = ["type": "ptt_start", "source": from]
         event["requestId"] = approval?.id
         send(event)
         capture.begin(preRoll: approval == nil)
         if source != nil { refreshWarmth() }
-        render()
     }
 
     private func release(_ from: String) {

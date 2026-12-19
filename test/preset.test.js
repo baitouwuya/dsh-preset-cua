@@ -22,10 +22,10 @@ test('bundle exports ESM entry points with no runtime dependencies', () => {
   assert.equal(pkg.exports['./image-offload'], './lib/image-offload.js')
 })
 
-test('coordinator uses only control services and the six desktop settings', () => {
+test('coordinator uses only control services and desktop control settings', () => {
   assert.deepEqual(coordinatorServices, ['agents', 'agentPresets', 'sessionController', 'tokenMeter', 'configEditor', 'webServer'])
   assert.deepEqual(Object.keys(defaults), ['enabled', 'defaultEffort', 'maxRetainedImages', 'keepRecentImages',
-    'compactTokenThreshold', 'maxTurnsSinceCompact'])
+    'compactTokenThreshold', 'maxTurnsSinceCompact', 'voiceHotkey', 'voiceTriggerMode'])
   assert.deepEqual([...patch.matchAll(/^    - id: (.+)$/gm)].map(m => m[1]), ['cua-preset-tools', 'cua-plan-engine',
     'cua-copilot-settings', 'cua-copilot', 'cua-preset-model', 'cua-preset-image-offload', 'preset-cua'])
 })

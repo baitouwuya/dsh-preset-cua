@@ -41,7 +41,7 @@ function host() {
 
 test('settings reject invalid types, ranges and unknown fields before persistence', () => {
   assert.deepEqual(validateSettings({}), defaults)
-  for (const patch of [{ enabled: 1 }, { defaultEffort: 'medium' },
+  for (const patch of [{ enabled: 1 }, { defaultEffort: 'medium' }, { voiceHotkey: 'cmd+k' }, { voiceTriggerMode: 'tap' },
     { compactTokenThreshold: 0 }, { keepRecentImages: 10 }, { maxRetainedImages: 1.5 }, { maxTurnsSinceCompact: -1 }, { maxTurnsSinceCompact: 1 },
     { other: 1 }]) assert.throws(() => validateSettings(patch), TypeError)
 })

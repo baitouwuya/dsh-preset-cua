@@ -36,7 +36,7 @@ function host() {
     await services.route.handler(req, res, { principal: { kind: opts.role ?? 'owner' } })
     return res
   }
-  return { request, services, agent, entry, dispose: () => effects.reverse().forEach(fn => fn()) }
+  return { request, services, agent, entry, listeners, dispose: () => effects.reverse().forEach(fn => fn()) }
 }
 
 test('settings reject invalid types, ranges and unknown fields before persistence', () => {
@@ -114,4 +114,28 @@ test('Stop cancels the pinned CUA turn immediately and waits for plan release', 
   settled.resolve(); await job; dispose()
   assert.deepEqual(stops, [agent, undefined])
   assert.equal(services.route, undefined)
+})
+
+test('cua-copilot registers and unregisters its hotkey through the optional voiceEnhance interface', async () => {
+  const { services, listeners, dispose } = host()
+  const registered = []
+  let disposedCount = 0
+  services.voiceEnhance = {
+    registerHotkey(binding) {
+      registered.push(binding)
+      return () => { disposedCount++ }
+    },
+  }
+  listeners['voice-enhance/ready']?.()
+  assert.deepEqual(registered, [{ id: 'cua-copilot', label: '操控电脑', hotkey: 'right_option', triggerMode: 'hold', action: 'agent' }])
+
+  await services.cuaCopilot.configure({ voiceHotkey: 'option+space', voiceTriggerMode: 'hybrid' })
+  assert.equal(disposedCount, 1)
+  assert.deepEqual(registered.at(-1), { id: 'cua-copilot', label: '操控电脑', hotkey: 'option+space', triggerMode: 'hybrid', action: 'agent' })
+
+  await services.cuaCopilot.configure({ voiceHotkey: 'off' })
+  assert.equal(disposedCount, 2)
+  assert.equal(registered.length, 2)
+
+  dispose()
 })

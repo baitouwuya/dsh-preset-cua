@@ -137,5 +137,16 @@ test('cua-copilot registers and unregisters its hotkey through the optional voic
   assert.equal(disposedCount, 2)
   assert.equal(registered.length, 2)
 
+  // Also works when Cordis emits voice-enhance/ready with the service payload before ctx.get sees it.
+  delete services.voiceEnhance
+  listeners['voice-enhance/ready']?.({
+    registerHotkey(binding) {
+      registered.push(binding)
+      return () => { disposedCount++ }
+    },
+  })
+  await services.cuaCopilot.configure({ voiceHotkey: 'right_option', voiceTriggerMode: 'hold' })
+  assert.deepEqual(registered.at(-1), { id: 'cua-copilot', label: '操控电脑', hotkey: 'right_option', triggerMode: 'hold', action: 'agent' })
+
   dispose()
 })
